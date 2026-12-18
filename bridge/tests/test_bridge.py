@@ -1856,13 +1856,17 @@ class DeckSettingsWatcherTests(unittest.TestCase):
         self.bridge = SimpleNamespace(set_sound_settings=self.pushed.append,
                                       play_sound=self.played.append)
         self.now = 1000.0
+        self.writes = 0
         self.w = B.DeckSettingsWatcher(self.bridge, self.settings, self.play,
                                        clock=lambda: self.now)
 
     def write_settings(self, **kw):
         self.settings.write_text(json.dumps({"notify": "problems", **kw}), encoding="utf-8")
-        st = self.settings.stat()  # make sure the mtime moves even on a coarse clock
-        os.utime(self.settings, (st.st_atime, st.st_mtime + len(self.pushed) + 1))
+        # make sure the mtime moves even on a coarse clock (Windows): count the writes, not
+        # the pushes, since a test may replace set_sound_settings and push nothing
+        self.writes += 1
+        st = self.settings.stat()
+        os.utime(self.settings, (st.st_atime, st.st_mtime + self.writes))
 
     def test_missing_file_means_defaults_once(self):
         self.w.check()
