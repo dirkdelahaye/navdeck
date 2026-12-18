@@ -487,6 +487,28 @@ class ReplaceAppTests(NavHostCase):
         self.assertEqual(self.run_job("full")["state"], "done")
         self.assertEqual(self.dev.receiver, "enabled")
 
+    def test_reinstall_of_a_fresh_installs_deck_claims_its_device_first(self):
+        # a fresh install's deck has no serial; it is linked to the only device, so Reinstall
+        # saves the serial (and the TomTom's keys) instead of failing with "no adb serial"
+        text = self.fx.path.read_text(encoding="utf-8")
+        self.fx.path.write_text(text.split("[devices.")[0]
+                                + '[devices.deck]\nport = 7070\nlayout = "alpha"\n',
+                                encoding="utf-8")
+        self.host._deck_tables_cache = None
+        self.write_status(devices={"deck": {"link": True}})
+        self.dev.other_key = True
+        out = self.host.install({"deck": "deck", "build": False}, run=lambda fn: fn())
+        j = self.host.job(out["id"])
+        self.assertEqual(j["state"], "failed")
+        self.assertIn("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "\n".join(j["lines"]))
+        self.assertEqual(self.local()["devices"]["deck"]["serial"], "SER1")
+        tbl = tomllib.loads(self.fx.path.read_text(encoding="utf-8"))["devices"]["deck"]
+        self.assertTrue(tbl["dismiss_overlays"])
+        out = self.host.install({"deck": "deck", "build": False, "replace": True},
+                                run=lambda fn: fn())
+        self.assertEqual(self.host.job(out["id"])["state"], "done")
+        self.assertFalse(self.dev.other_key)
+
     def test_replace_must_be_a_bool(self):
         st, body = self.req("POST", "deck/install", {"deck": "bureau", "replace": "yes"})
         self.assertEqual((st, body["error"]["code"]), (400, "bad_value"))

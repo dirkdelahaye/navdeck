@@ -16,6 +16,8 @@ public sealed class AddDeckFlow
     private readonly AppState _state;
     private readonly StackPanel _list = new() { Spacing = 8 };
     private readonly StackPanel _empty = new() { Spacing = 4, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _linked = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private string? _linkedDeck;
     private readonly TextBox _name = new() { Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button _add = new() { Style = Ui.St("AccentButtonStyle") };
     private readonly StackPanel _form = new() { Spacing = 10 };
@@ -40,6 +42,10 @@ public sealed class AddDeckFlow
     /// <summary>After the hello: the new deck's config id.</summary>
     public event Action<string>? Added;
 
+    /// <summary>The only device is already a connected deck (a fresh install's <c>deck</c>
+    /// linked to it): nothing to add, the wizard may go on with that deck.</summary>
+    public event Action<string>? AlreadyLinked;
+
     /// <summary>"How?" next to "no device": open the device-prep help (null = no link).</summary>
     public Action? ShowPrep { get; set; }
 
@@ -53,6 +59,7 @@ public sealed class AddDeckFlow
         _empty.Children.Add(Ui.Status("warn", Strings.Tr("ob_add_none")));
         _empty.Children.Add(how);
         Root.Children.Add(_empty);
+        Root.Children.Add(_linked);
 
         _name.Header = Strings.Tr("ob_add_name");
         _name.TextChanged += (_, _) => { if (!_loading) _nameEdited = true; UpdateButton(); };
@@ -106,17 +113,49 @@ public sealed class AddDeckFlow
         if (_state.Api is null || AddedDeckPending is not null) return;
         try { _devices = AdbDevice.ListFrom(await _state.Api.GetAsync("adb/devices")); }
         catch (Exception e) when (e is HostApiException or HttpRequestException) { return; }
-        var sig = string.Join("|", _devices.Select(d => $"{d.Serial}:{d.State}:{d.Deck}:{d.Supported}"));
+        var addable = _devices.Where(d => d.CanAdd).ToList();
+        var linked = addable.Count == 0
+            ? _devices.FirstOrDefault(d => d.State == "device" && d.Deck is { } n && _state.Snapshot.Decks.Any(x => x.Name == n && x.Link))
+            : null;
+        var sig = string.Join("|", _devices.Select(d => $"{d.Serial}:{d.State}:{d.Deck}:{d.Supported}")) + "|" + linked?.Deck;
         if (sig == _shown) return;
         _shown = sig;
         _list.Children.Clear();
-        var addable = _devices.Where(d => d.CanAdd).ToList();
         if (_selected is null || addable.All(d => d.Serial != _selected)) _selected = addable.FirstOrDefault()?.Serial;
         foreach (var d in _devices.OrderBy(d => d.CanAdd ? 0 : 1)) _list.Children.Add(DeviceCard(d));
-        _empty.Visibility = addable.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _empty.Visibility = addable.Count == 0 && linked is null ? Visibility.Visible : Visibility.Collapsed;
+        ShowLinked(linked);
         _form.Visibility = addable.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         SuggestName();
         UpdateButton();
+    }
+
+    /// <summary>The only device is already a connected deck: say so, let the wizard go on,
+    /// and offer to install the NavDeck app on it again (it may run an older or a developer's
+    /// version; a foreign signature then gets "Remove the old app and install").</summary>
+    private void ShowLinked(AdbDevice? d)
+    {
+        _linked.Children.Clear();
+        _linked.Visibility = d is null ? Visibility.Collapsed : Visibility.Visible;
+        if (d?.Deck is not { } deck) return;
+        _linked.Children.Add(Ui.Status("ok", Strings.Tr("ob_add_linked", ("model", d.DisplayModel), ("deck", _state.Snapshot.Label(deck)))));
+        var again = new Button { Content = Strings.Tr("ob_add_reinstall") };
+        again.Click += async (_, _) =>
+        {
+            again.IsEnabled = false;
+            _linked.Visibility = Visibility.Collapsed;
+            AddedDeckPending = deck;
+            _progress.Visibility = Visibility.Visible;
+            for (var i = 0; i < _steps.Count; i++) SetStep(i, "pending");
+            SetStep(0, "done");
+            await InstallAsync(deck);
+        };
+        _linked.Children.Add(again);
+        if (_linkedDeck != deck)
+        {
+            _linkedDeck = deck;
+            AlreadyLinked?.Invoke(deck);
+        }
     }
 
     private UIElement DeviceCard(AdbDevice d)

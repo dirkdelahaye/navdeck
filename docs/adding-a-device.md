@@ -141,7 +141,11 @@ what a developer does for a device the app doesn't know yet.
    known model's profile keys) to `bridge.toml`, the serial to `bridge.local.toml`, and
    restarts the bridge. A fresh install's serial-less placeholder deck (`deck`, from
    `userconfig.seed`) is replaced by the first real one, or adopts its device when it is
-   already linked to it.
+   already linked to it: its serial, plus the profile keys it never got (a TomTom's
+   `dismiss_overlays` and `mic_gain`). The host adopts such a linked deck by itself too, and
+   the wizard then says "already connected as the deck …", lets you go on, and offers to
+   install the NavDeck app on it again (with "Remove the old app and install" for an app
+   signed with another key).
 5. **Install** runs the existing install flow (`POST deck/install`, `build: false`: an installed
    NavDeck installs the deck app it carries, a checkout its last build), with a progress of
    saving → setting up the device → waiting for the hello → ready, and Android's install errors

@@ -217,6 +217,8 @@ class SetupMixin:
 
         def probe() -> None:
             try:
+                if not serial:  # a fresh install's deck: it is the device it's linked to
+                    self.claim_linked_deck(name)
                 info, _, serial2 = self._setup_info(name)
                 if info:
                     self._remember_full(name, serial2, bool(dev_mod.full_setup_for(info)))
