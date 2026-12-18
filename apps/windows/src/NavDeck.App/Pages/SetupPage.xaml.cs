@@ -547,6 +547,12 @@ public sealed partial class SetupPage : Page
             NextButton.IsEnabled = true;
             NextButton.Content = Strings.Tr("ob_add_next_layout");
         };
+        _flow.AlreadyLinked += deck =>
+        {
+            _addedDeck ??= deck;
+            NextButton.IsEnabled = true;
+            NextButton.Content = Strings.Tr("ob_add_next_layout");
+        };
         Body.Children.Add(_flow.Root);
         NextButton.IsEnabled = _addedDeck is not null;
         _flow.Start();

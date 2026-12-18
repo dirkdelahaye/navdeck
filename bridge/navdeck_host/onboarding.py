@@ -308,7 +308,7 @@ class OnboardingMixin:
                 ready = [d for d in dev_mod.adb_devices(adb, self._adb_runner())
                          if d["state"] == "device"] if adb else []
                 if [d["serial"] for d in ready] == [serial]:
-                    return self._adopt(u, serial, label)
+                    return self._adopt(u, serial, label, info=info)
                 raise ApiError(409, "unbound_deck", tr("ob_err_unbound", deck=u))
             if self._deck_caps(u) or self._deployed(u):
                 raise ApiError(409, "unbound_deck", tr("ob_err_unbound", deck=u))
@@ -360,25 +360,59 @@ class OnboardingMixin:
                     "android": info.get("android")})
         return out
 
-    def _adopt(self, name: str, serial: str, label: Any) -> dict[str, Any]:
+    def _adopt(self, name: str, serial: str, label: Any,
+               info: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The serial-less deck *is* this device: its serial in bridge.local.toml, and a known
+        model's profile keys (``dismiss_overlays``, ``mic_gain``) that its table doesn't set
+        yet in bridge.toml (a fresh install's ``deck`` never got them: J8 gives them only to
+        an added deck). Keys the user set stay as they are. Restarts the bridge."""
         from .core import ApiError, atomic_write
         local = self.local_config_path()
         text = local.read_text(encoding="utf-8") if local.is_file() else \
             "# This machine only (git-ignored): additions to bridge.toml.\n"
+        prof = dev_mod.profile_for({**info, "serial": serial}) if info else None
+        tbl = self.deck_tables().get(name, {})
+        keys = {k: v for k, v in (prof["keys"] if prof else {}).items() if k not in tbl}
+        main = self._config_text()
         try:
             new = tomlpatch.patch(text, f"devices.{name}", {"serial": serial})
+            new_main = tomlpatch.patch(main, f"devices.{name}", keys) if keys else main
         except tomlpatch.PatchError as e:
             raise ApiError(422, "patch_failed", str(e)) from None
         atomic_write(local, new)
+        if new_main != main:
+            atomic_write(self.config_path(), new_main)
         if isinstance(label, str) and label:
             self.put_settings({"deck_names": {**self.settings.deck_names, name: label}})
-        log.info("deck %s now has its serial", name)
+        log.info("deck %s now has its serial%s", name,
+                 f" and profile {prof['id']}'s keys {sorted(keys)}" if keys and prof else "")
         out = self._config_changed("adopt", name)
         tbl = self.deck_tables().get(name, {})
         out.update({"name": name, "port": tbl.get("port", FIRST_PORT),
                     "layout": tbl.get("layout"), "replaced": None, "adopted": True,
-                    "profile": None, "root": None, "android": None})
+                    "profile": {"id": prof["id"], "label": prof["label"]} if prof else None,
+                    "root": (info or {}).get("root"), "android": (info or {}).get("android")})
         return out
+
+    def claim_linked_deck(self, name: str) -> str | None:
+        """A deck without a serial that is linked, with one ready device: the bridge reaches
+        it with plain ``adb``, so that device is this deck. Adopt it (``_adopt``: serial and
+        profile keys) so everything that needs a serial works: Reinstall, the self-update,
+        the full setup. Returns the serial, or None when there is nothing to claim (the deck
+        has a serial, isn't linked, or more than one device is ready). Never raises."""
+        tables = self.deck_tables()
+        if name not in tables or tables[name].get("serial"):
+            return None
+        try:
+            adb = self.find_adb()
+            serial = self._deck_serial(name, tables, adb) if adb else None
+            if not serial:
+                return None
+            self._adopt(name, serial, None, info=self._probe_cached(adb, serial))
+        except Exception as e:  # noqa: BLE001 - the deck keeps working without a serial
+            log.warning("deck %s: its device's serial not saved (%s)", name, e)
+            return None
+        return serial
 
     def _deployed(self, name: str) -> bool:
         try:

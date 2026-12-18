@@ -2145,6 +2145,10 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
         replace = body.get("replace", False)
         if not isinstance(replace, bool):
             raise bad("replace: true or false", "bad_value")
+        tables = self.deck_tables()
+        name = deck or (next(iter(tables)) if len(tables) == 1 else None)
+        if name and name in tables and not tables[name].get("serial"):
+            self.claim_linked_deck(name)  # a fresh install's deck linked to its device
         host = self.load_host()
         try:
             plan = deckapp.plan_for(host, deck, build=build,

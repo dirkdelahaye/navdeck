@@ -513,6 +513,57 @@ class AddDeckTests(OnboardingHostCase):
         self.assertEqual(self.local()["devices"]["deck"]["serial"], "HT0AB1234567")
         self.assertEqual(list(self.main()["devices"]), ["deck"])
 
+    def test_adopting_a_sat_nav_also_gives_it_the_profile_keys(self):
+        # a fresh install's deck, linked to a TomTom over its USB network (the user's case):
+        # it never got dismiss_overlays, so the TomTom's "connected" screen stayed on top
+        self.make_seeded()
+        self.write_status(devices={"deck": {"link": True}})
+        tt = "169.254.255.1:5555"
+        self.host.adb_runner = fake_adb(f"List of devices attached\n{tt} device\n")
+        out = self.ok("POST", "decks", {"name": "whatever", "serial": tt})
+        self.assertEqual((out["name"], out["adopted"], out["profile"]["id"]),
+                         ("deck", True, "tomtom-nav4"))
+        self.assertEqual(self.local()["devices"]["deck"]["serial"], tt)
+        tbl = self.main()["devices"]["deck"]
+        self.assertEqual((tbl["dismiss_overlays"], tbl["mic_gain"], tbl["layout"]),
+                         (True, 48, "alpha"))
+        self.assertNotIn(tt, self.fx.path.read_text())  # the serial stays on this PC
+        self.assertIn("restart", self.sup.calls)
+        dev = B.load_host(self.fx.path).devices["deck"]
+        self.assertEqual((dev.serial, dev.dismiss_overlays), (tt, True))
+
+    def test_status_claims_a_linked_serialless_deck_by_itself(self):
+        self.make_seeded()
+        self.fx.path.write_text(self.fx.path.read_text(encoding="utf-8")
+                                + "mic_gain = 20\n", encoding="utf-8")  # the user's own
+        self.host._deck_tables_cache = None
+        tt = "169.254.255.1:5555"
+        self.host.adb_runner = fake_adb(f"List of devices attached\n{tt} device\n")
+        self.host.probe_runner = lambda fn: fn()
+        self.write_status(devices={"deck": {"link": True}})
+        self.ok("GET", "status")
+        self.assertEqual(self.local()["devices"]["deck"]["serial"], tt)
+        tbl = self.main()["devices"]["deck"]
+        self.assertEqual((tbl["dismiss_overlays"], tbl["mic_gain"]), (True, 20))
+        self.assertEqual(self.ok("GET", "adb/devices")["devices"][0]["deck"], "deck")
+        # once claimed it isn't claimed again
+        self.sup.calls.clear()
+        self.host._full_cache = {}
+        self.ok("GET", "status")
+        self.assertNotIn("restart", self.sup.calls)
+
+    def test_nothing_is_claimed_with_two_devices_or_without_a_link(self):
+        self.make_seeded()
+        self.host.probe_runner = lambda fn: fn()
+        self.write_status(devices={"deck": {"link": False}})
+        self.ok("GET", "status")
+        self.assertIsNone(self.host.claim_linked_deck("deck"))
+        self.write_status(devices={"deck": {"link": True}})
+        self.host.adb_runner = fake_adb()  # several ready devices: can't tell which
+        self.assertIsNone(self.host.claim_linked_deck("deck"))
+        self.assertNotIn("deck", self.local().get("devices", {}))
+        self.assertIsNone(self.host.claim_linked_deck("bureau"))  # has a serial / unknown
+
     def test_serialless_deck_that_was_used_is_not_replaced(self):
         self.make_seeded()
         # it said hello once (caps in decks.json): a real deck, unplugged now
