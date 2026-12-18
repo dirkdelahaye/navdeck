@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 import bridge as B  # noqa: E402
 import i18n  # noqa: E402
 from test_host import HostCase  # noqa: E402
-from navdeck_host import devices as D, fullsetup as F  # noqa: E402
+from navdeck_host import devices as D, fullsetup as F, setupmode  # noqa: E402
 
 ROOT = HERE.parent.parent
 SPLASH = D.NAV4_PROFILE["splash_dir"]
@@ -53,6 +53,8 @@ class FakeNav4:
         self.calls: list[list[str]] = []
         self.boot_completed = "1"
         self.started = 0
+        self.installed = True
+        self.other_key = False  # the installed app is signed with another key
 
     def _ls_l(self, path):
         data = self.files.get(path)
@@ -82,6 +84,13 @@ class FakeNav4:
                 self.files[args[3]] = self.files[args[1]]
             elif args[0] == "rm":
                 self.files.pop(args[1], None)
+            elif args[:2] == ["pm", "install"]:
+                if self.installed and self.other_key:
+                    out.append("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\r\n")
+                else:
+                    # an update keeps the receiver's state; a new install starts switched off
+                    self.installed, self.other_key = True, False
+                    out.append("Success\r\n")
             elif args[0] == "pm" and args[2] == F.BOOT_RECEIVER:
                 if not self.root:
                     return 0, "Error: java.lang.SecurityException: Permission Denial"
@@ -106,11 +115,20 @@ class FakeNav4:
             args = args[2:]
         self.calls.append(args)
         if args[0] == "shell":
+            if len(args) > 2:  # deckapp.Installer passes the command as separate words
+                args = ["shell", shlex.join(args[1:])]
+                self.calls[-1] = args
             rc, out = self.sh(args[1])
             return SimpleNamespace(returncode=rc, stdout=out, stderr="")
         if args[0] == "push":
             self.files[args[2]] = Path(args[1]).read_bytes()
             return SimpleNamespace(returncode=0, stdout="1 file pushed", stderr="")
+        if args == ["uninstall", F.PACKAGE]:
+            if not self.installed:
+                return SimpleNamespace(returncode=0, stdout="Failure [DELETE_FAILED_INTERNAL_ERROR]",
+                                       stderr="")
+            self.installed, self.other_key, self.receiver = False, False, "default"
+            return SimpleNamespace(returncode=0, stdout="Success", stderr="")
         return SimpleNamespace(returncode=1, stdout="", stderr="?")
 
 
@@ -276,7 +294,9 @@ class ProfileTests(unittest.TestCase):
                     self.assertIsNone(bad.search(v), f"{lang}:{k}: {v}")
 
 
-class SetupHostTests(HostCase):
+class NavHostCase(HostCase):
+    """A host whose adb is the fake NAV4 (deck ``bureau``, serial SER1)."""
+
     def setUp(self):
         super().setUp()
         text = self.fx.path.read_text(encoding="utf-8").replace(
@@ -315,6 +335,7 @@ class SetupHostTests(HostCase):
             time.sleep(0.02)
         self.fail("job didn't finish")
 
+class SetupHostTests(NavHostCase):
     def test_get_full_then_restore(self):
         info = self.ok("GET", "decks/bureau/setup")
         self.assertEqual(info["mode"], "simple")
@@ -388,6 +409,92 @@ class SetupHostTests(HostCase):
         self.run_job("full")
         self.ok("POST", "deck/off", {"shutdown": True, "only_full": True})
         self.assertEqual(calls, [["bureau"]])
+
+
+class ReplaceAppTests(NavHostCase):
+    """An app signed with another key on the deck (a developer's debug key, the pre-1.0.0
+    key): POST deck/install {replace: true} uninstalls it, installs, and switches a full
+    setup's start with the device on again (the uninstall reset it). Through the real
+    ``deckapp.Installer``, with the fake NAV4 as adb."""
+
+    def setUp(self):
+        super().setUp()
+        import deckapp
+        apk = Path(self.tmp.name) / "navdeck.apk"
+        import zipfile
+        with zipfile.ZipFile(apk, "w") as z:  # no build stamp: no hello to wait for
+            z.writestr("classes.dex", b"dex")
+
+        def factory(plan, lock, say):
+            plan.apk, plan.build, plan.hello_timeout = str(apk), False, 0
+            return deckapp.Installer(plan, lock, runner=self.host.adb_runner, say=say)
+        self.host.installer_factory = factory
+
+    def install(self, **body) -> dict:
+        out = self.host.install({"deck": "bureau", "build": False, **body}, run=lambda fn: fn())
+        return self.host.job(out["id"])
+
+    def deck_setup(self) -> str:
+        return self.local().get("devices", {}).get("bureau", {}).get("setup", "simple")
+
+    def test_full_deck_is_replaced_and_starts_with_the_device_again(self):
+        self.assertEqual(self.run_job("full")["state"], "done")
+        self.assertEqual(self.dev.receiver, "enabled")
+        self.dev.other_key = True
+        j = self.install()
+        self.assertEqual(j["state"], "failed")
+        import deckapp
+        self.assertTrue(deckapp.is_signature_error("\n".join(j["lines"])))
+        self.assertEqual(self.dev.receiver, "enabled")  # nothing changed on the device
+
+        j = self.install(replace=True)
+        self.assertEqual(j["state"], "done", j["lines"])
+        steps = [c[0] if c[0] != "shell" else c[1].split()[0:2] for c in self.dev.calls]
+        i = steps.index("uninstall")
+        self.assertEqual(steps[i + 1], "push")
+        self.assertEqual(steps[i + 2], ["pm", "install"])
+        self.assertEqual(steps[i + 3], ["am", "start"])
+        self.assertEqual(steps[i + 4], ["pm", "enable"])
+        self.assertFalse(self.dev.other_key)
+        self.assertEqual(self.dev.receiver, "enabled")
+        self.assertEqual(self.deck_setup(), "full")
+        self.assertIn("full setup: starting with the device is on again", j["lines"])
+        self.assertFalse(any(ln.startswith(setupmode.SETUP_AGAIN) for ln in j["lines"]))
+        self.assertFalse(self.lock_dir.exists())
+        hist = self.host.history()[0]
+        self.assertEqual((hist["kind"], hist["ok"], hist.get("replace")), ("install", True, True))
+
+    def test_simple_deck_gets_nothing_switched_on(self):
+        self.dev.other_key = True
+        j = self.install(replace=True)
+        self.assertEqual(j["state"], "done", j["lines"])
+        self.assertEqual(self.dev.receiver, "default")
+        self.assertNotIn(["shell", f"pm enable {F.BOOT_RECEIVER}"], self.dev.calls)
+        self.assertEqual(self.deck_setup(), "simple")
+
+    def test_boot_start_that_doesnt_take_asks_for_the_full_setup_again(self):
+        self.run_job("full")
+        self.dev.other_key = True
+        self.dev.root = False  # pm enable is refused now
+        self.host._probe_cache = {}
+        j = self.install(replace=True)
+        self.assertEqual(j["state"], "done", j["lines"])  # the app itself is installed
+        self.assertTrue(any(ln.startswith(setupmode.SETUP_AGAIN) for ln in j["lines"]), j["lines"])
+        self.assertEqual(self.deck_setup(), "simple")  # so its menu offers Set up fully again
+        self.dev.root = True
+        self.host._probe_cache = {}
+        self.assertTrue(self.ok("GET", "decks/bureau/setup")["available"])
+        self.assertEqual(self.run_job("full")["state"], "done")
+        self.assertEqual(self.dev.receiver, "enabled")
+
+    def test_replace_must_be_a_bool(self):
+        st, body = self.req("POST", "deck/install", {"deck": "bureau", "replace": "yes"})
+        self.assertEqual((st, body["error"]["code"]), (400, "bad_value"))
+
+    def test_the_app_reads_the_host_line(self):
+        cs = (ROOT / "apps" / "windows" / "src" / "NavDeck.Core" / "Onboarding.cs").read_text(
+            encoding="utf-8")
+        self.assertIn(f'SetupAgainLine = "{setupmode.SETUP_AGAIN}"', cs)
 
 
 class ConfigTests(unittest.TestCase):

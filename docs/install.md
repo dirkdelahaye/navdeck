@@ -210,7 +210,8 @@ URL, which is still in older commits of the git history.
 - The signing key: an Android upgrade (`pm install -r`) only works when the new APK is signed
   with the same key as the installed one. Released installers carry an APK signed with the
   release key (see "Releases" below); a local `package.ps1` build uses your own key, so a
-  deck that switches between the two needs its app uninstalled once. No key is in the repo.
+  deck that switches between the two needs its app replaced once. NavDeck does that from the
+  PC when the user agrees ("Changing keys" below). No key is in the repo.
 
 ## Choice of installer tool: Inno Setup 6
 
@@ -260,8 +261,8 @@ but is more code for less.
   when the app builds). Example:
   `KEYSTORE=/mnt/c/Users/you/keys/navdeck.keystore`.
 - A missing keystore stops the build with the `keytool` command that makes one. A new key
-  can't upgrade decks that run an app signed with another key: uninstall the app on the deck
-  first.
+  can't upgrade decks that run an app signed with another key: replace the app once ("Changing
+  keys" below), or `bridge.py install-apk --replace`.
 
 `bridge.py install-apk` keeps `[install] apk` (`--no-build`). Its default is now the bundled
 APK, else build.sh's default output.
@@ -353,11 +354,11 @@ safe place outside GitHub, and delete it from the PC. A secret can't be read bac
 loses the secret, that backup is the only way to keep updating installed decks.
 
 - **Never replace the release key** once a release is out: Android only updates an app signed
-  with the same key (`pm install -r`), so a new key means every user uninstalls the deck app
-  first. The `NAVDECK_APK_CERT_SHA256` check stops a release signed with any other key.
+  with the same key (`pm install -r`), so a new key means every deck's app has to be replaced
+  once (below). The `NAVDECK_APK_CERT_SHA256` check stops a release signed with any other key.
 - **Developers don't need the release key.** `apps/android/build.sh` signs local builds with
   your own debug key (`~/.config/navdeck/debug.keystore` in WSL). A test deck that runs your
-  build and later a release needs its app uninstalled once in between, which is normal for
+  build and later a release needs its app replaced once in between, which is normal for
   Android development.
 - The key uses build.sh's default password `android`, so no password secret is needed. For a
   key with a real password, also set `NAVDECK_KEYSTORE_PASS` (and `NAVDECK_KEY_PASS`,
@@ -369,6 +370,32 @@ loses the secret, that backup is the only way to keep updating installed decks.
   limited to `v*` tags (then dry runs sign with the throwaway key).
 - If the repository moves (to an organization, say), set the same secret and variable there
   from the backup.
+
+### Changing keys: a deck whose app has another key
+
+A deck that runs an app signed with another key (a developer's debug key, or the key NavDeck
+used before 1.0.0) can't be updated: `pm install -r` fails with
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE` (or `INCONSISTENT_CERTIFICATES`). The fix is to uninstall
+the app first, and NavDeck does it from the PC, because a TomTom sat-nav has no way to
+uninstall an app on the device itself (only `adb uninstall com.navdeck` over its USB network).
+
+- **Add a deck** and the deck's **Reinstall** (its ⋯ menu) recognise the failure, say so in
+  words (`ob_add_fail_signature`) and offer **Remove the old app and install**. Its
+  confirmation says that the deck's app is replaced and that layouts and settings, which live
+  on the PC, are kept.
+- On confirm the app runs `POST deck/install {replace: true}`: under the device lock the host
+  runs `adb uninstall com.navdeck`, then installs and starts the APK as usual and waits for the
+  hello. "Nothing to uninstall" is fine; any other uninstall failure stops before the install.
+- **A full setup survives it.** The uninstall resets the one full-setup step that lives in the
+  app, `boot_start` (the `pm enable` of its boot receiver, per install). For a deck whose
+  config says `setup = "full"`, the host switches it on again right after the install
+  (`setupmode.reapply_after_replace`). If that doesn't take, the deck is recorded as simple, so
+  its menu offers "Set up fully…" again, and the app tells the user to run it. The other steps
+  live outside the app (the boot screen's file, switching off from the PC) and stay.
+- Auto-update never replaces an app by itself: on this error it stops after the first try (a
+  retry can't help) and its notification points to Reinstall.
+- From a checkout: `bridge.py install-apk --replace` does the uninstall too, but not the full
+  setup step; run "Set up fully…" again afterwards.
 
 ### Cutting a release
 

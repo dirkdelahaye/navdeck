@@ -60,17 +60,34 @@ public static class InstallDialog
             Content = body,
             CloseButtonText = Strings.Tr("app_close"),
         };
+        var replace = ReplaceAppButton.Create(() => state.Snapshot.Label(deck),
+            () => RunAsync(state, deck, build: false, replace: true, ring, status, lines, null));
+        body.Children.Add(replace);
         _ = run.ShowAsync();
+        await RunAsync(state, deck, build: prebuilt.IsChecked != true, replace: false, ring, status, lines, replace);
+    }
 
+    /// <summary>One install job, its log shown live. When it failed because the app on the
+    /// device has another signing key, <paramref name="offer"/> (Remove the old app and
+    /// install) shows; the replace run itself never offers it again.</summary>
+    private static async Task RunAsync(AppState state, string deck, bool build, bool replace,
+                                       ProgressRing ring, TextBlock status, ListView lines, Button? offer)
+    {
+        if (state.Api is null) return;
+        ring.IsActive = true;
+        status.Text = Strings.Tr("app_install_running", ("deck", deck));
+        status.ClearValue(TextBlock.ForegroundProperty);
+        lines.Items.Clear();
         try
         {
-            var job = await state.Api.PostAsync("deck/install", new { deck, build = prebuilt.IsChecked != true });
+            var job = await state.Api.PostAsync("deck/install", new { deck, build, replace });
             var id = job!["id"]!.GetValue<string>();
+            var all = new List<string>();
             var shown = 0;
             while (true)
             {
                 job = await state.Api.GetAsync($"jobs/{id}");
-                var all = job?["lines"]?.AsArray().Select(l => l?.GetValue<string>() ?? "").ToList() ?? [];
+                all = job?["lines"]?.AsArray().Select(l => l?.GetValue<string>() ?? "").ToList() ?? [];
                 for (; shown < all.Count; shown++)
                 {
                     var t = new TextBlock { Text = all[shown], FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -81,8 +98,20 @@ public static class InstallDialog
                 if (st is not null and not "running")
                 {
                     ring.IsActive = false;
-                    status.Text = st == "done" ? Strings.Tr("app_install_ok", ("deck", deck)) : Strings.Tr("app_install_failed");
-                    status.Foreground = (Brush)Application.Current.Resources[st == "done" ? "TdOk" : "TdBad"];
+                    var ok = st == "done";
+                    var severity = ok ? "TdOk" : "TdBad";
+                    status.Text = ok ? Strings.Tr("app_install_ok", ("deck", deck)) : Strings.Tr("app_install_failed");
+                    if (ok && Onboarding.SetupAgain(all))
+                    {
+                        status.Text += " " + Strings.Tr("ob_replace_setup_again", ("deck", state.Snapshot.Label(deck)));
+                        severity = "TdWarn";
+                    }
+                    if (!ok && Onboarding.NeedsAppReplace(all))
+                    {
+                        status.Text = Strings.Tr("ob_add_fail_signature");
+                        if (offer is not null) offer.Visibility = Visibility.Visible;
+                    }
+                    status.Foreground = (Brush)Application.Current.Resources[severity];
                     break;
                 }
                 await Task.Delay(1000);

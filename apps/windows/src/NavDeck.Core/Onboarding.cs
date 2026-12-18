@@ -104,6 +104,21 @@ public static class Onboarding
         if (all.Contains("APK not found", StringComparison.Ordinal)) return "ob_add_fail_missing";
         return null;
     }
+
+    /// <summary>The install failed because the app on the device has another signing key (a
+    /// developer's debug key, the pre-1.0.0 key): offer "Remove the old app and install"
+    /// (<c>POST deck/install</c> with <c>replace: true</c>, after the user agreed). The device
+    /// can't do it by itself: a TomTom sat-nav has no way to uninstall an app.</summary>
+    public static bool NeedsAppReplace(IEnumerable<string> lines) =>
+        InstallFailureKey(lines) == "ob_add_fail_signature";
+
+    /// <summary>The host's line (<c>setupmode.SETUP_AGAIN</c>) when a replaced app's deck
+    /// was in full setup and starting with the device couldn't be switched on again: the deck
+    /// is simple now and has to be set up fully again.</summary>
+    public const string SetupAgainLine = "full setup needed again";
+
+    public static bool SetupAgain(IEnumerable<string> lines) =>
+        lines.Any(l => l.StartsWith(SetupAgainLine, StringComparison.Ordinal));
 }
 
 /// <summary>One device adb sees (<c>GET adb/devices</c>).</summary>

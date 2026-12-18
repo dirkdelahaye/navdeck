@@ -23,6 +23,10 @@ from . import devices as dev_mod, fullsetup, tomlpatch
 
 log = logging.getLogger("navdeck.host")
 
+# the install job's line when a replaced app's deck has to be set up fully again (the app reads
+# it: Onboarding.SetupAgain)
+SETUP_AGAIN = "full setup needed again"
+
 
 class SetupMixin:
     # -- what a deck is, and can be ------------------------------------------------------------
@@ -156,6 +160,39 @@ class SetupMixin:
             atomic_write(self.config_path(), new_main)
         self._deck_tables_cache = None
         self.events.push("config", table="devices", what="setup", deck=name)
+
+    # -- after the deck app was replaced (another signing key: uninstall, then install) -------
+    def reapply_after_replace(self, name: str, adb: str, serial: str,
+                              say: Callable[[str], None]) -> bool:
+        """An uninstall resets what a full setup set *in the app*: its boot receiver's ``pm
+        enable`` (``boot_start``, per install). The other steps live outside the app (the
+        boot screen's file, switching off from the PC) and stay. A deck in full setup gets
+        ``boot_start`` again here (the caller holds the device lock); a simple deck needs
+        nothing. Never raises: when it doesn't take, the deck is recorded as simple so its
+        menu offers "Set up fully…" again, and the log says to run it. Returns False then."""
+        tables = self.deck_tables()
+        if self.deck_mode(tables.get(name, {})) != "full":
+            return True
+        info = self._probe_cached(adb, serial) if adb and serial else {}
+        # what the full setup applied on this kind of device (it ran with root, whatever the
+        # shell is now); every full setup has boot_start, so without a probe, re-apply it
+        steps = dev_mod.full_setup_for({**info, "serial": serial, "root": True}) if info else ()
+        if info and fullsetup.BootStart.id not in steps:
+            return True
+        ctx = fullsetup.Context(fullsetup.Adb(adb, serial, self._adb_runner()), None, say)
+        try:
+            fullsetup.STEPS[fullsetup.BootStart.id].apply(ctx)
+            say("full setup: starting with the device is on again")
+            return True
+        except fullsetup.StepError as e:
+            say(f"full setup: starting with the device couldn't be switched on again ({e})")
+        try:
+            self._write_mode(name, "simple")
+        except Exception as e:  # noqa: BLE001 - the install itself went fine
+            log.warning("deck %s: setup mode not reset (%s)", name, e)
+        say(f"{SETUP_AGAIN}: {name} is simple now; choose Set up fully in its menu")
+        log.warning("deck %s: full setup lost its boot start after the app was replaced", name)
+        return False
 
     # -- for the status: possible or not, read once per serial in the background --------------
     def _remember_full(self, name: str, serial: Any, possible: bool) -> None:

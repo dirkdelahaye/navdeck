@@ -883,7 +883,8 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
             log.info("%s", line)
             self.events.push("deck_updated", deck=n.deck, version=n.version, text=line)
             return line
-        key = "upd_loop_body" if n.kind == "loop" else "upd_fail_body"
+        key = "upd_loop_body" if n.kind == "loop" else \
+            "upd_fail_signature_body" if autoupdate.deckapp.is_signature_error(n.error) else "upd_fail_body"
         line = tr(key, deck=label)
         reason = n.error.strip().splitlines()[0][:200] if n.error.strip() else ""
         log.warning("%s (%s)", line, n.error)
@@ -2132,10 +2133,18 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
                 run: Callable[[Callable[[], None]], None] | None = None) -> dict[str, Any]:
         """Build the deck app in WSL (or take the APK already built), install it on a deck,
         start it and wait for its hello with the new build: ``deckapp.Installer``, the same
-        steps and device lock as ``bridge.py install-apk``. A job; its lines are the log."""
+        steps and device lock as ``bridge.py install-apk``. A job; its lines are the log.
+
+        ``replace: true`` (the user agreed, after an install failed because the app on the
+        device has another signing key): ``adb uninstall com.navdeck`` first, and after the
+        install re-apply what the uninstall reset on a deck in full setup
+        (``reapply_after_replace``)."""
         import deckapp
         deck = body.get("deck") if isinstance(body.get("deck"), str) and body.get("deck") else None
         build = body.get("build", True) is not False
+        replace = body.get("replace", False)
+        if not isinstance(replace, bool):
+            raise bad("replace: true or false", "bad_value")
         host = self.load_host()
         try:
             plan = deckapp.plan_for(host, deck, build=build,
@@ -2149,6 +2158,11 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
                 self.jobs.pop(old.id, None)
         lock = deckapp.DeviceLock(self.lock_dir or deckapp.default_lock_dir(), "NavDeck app",
                                   f"install-apk {plan.device}")
+        if replace:
+            plan.replace = True
+            dev_name, adb, serial = plan.device, plan.adb, plan.serial
+            plan.after_install = lambda: self.reapply_after_replace(
+                dev_name, adb, serial, job.lines.append)
         factory = self.installer_factory or deckapp.Installer
         installer = factory(plan, lock, say=job.lines.append)
 
@@ -2167,7 +2181,9 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
                 job.lines.append(f"error: {e}")
             job.code = 0 if ok else 1
             job.state = "done" if ok else "failed"
-            self.record_history("install", ok, job.lines, deck=plan.device, build=build)
+            extra = {"replace": True} if replace else {}
+            self.record_history("install", ok, job.lines, deck=plan.device, build=build,
+                                **extra)
             self.events.push("job", job=job.id, state=job.state)
 
         (run or (lambda fn: threading.Thread(target=fn, name="install", daemon=True).start()))(

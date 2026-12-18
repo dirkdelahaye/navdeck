@@ -191,7 +191,9 @@ class AutoUpdater:
                 t.stopped = "loop"
                 return Notice("loop", deck, target.version, error)
             t.failures += 1
-            if t.failures >= NOTIFY_AFTER:
+            # another signing key on the device never heals by itself: stop now and say so
+            # (the deck's Reinstall offers to replace the app, after the user agrees)
+            if t.failures >= NOTIFY_AFTER or deckapp.is_signature_error(error):
                 t.stopped = "failed"
                 return Notice("failed", deck, target.version, error)
             t.next_at = now + BACKOFF_S[min(t.failures, len(BACKOFF_S)) - 1]

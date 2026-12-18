@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 
 import bridge as B  # noqa: E402
 import deckapp  # noqa: E402
+import i18n  # noqa: E402
 from test_deckapp import FakeRunner, make_apk  # noqa: E402
 from test_host import HostCase  # noqa: E402
 from test_layouts import quiet_logs  # noqa: E402
@@ -458,6 +459,19 @@ class HostAutoUpdateTests(HostCase):
             'serial = "SER1"', 'serial = "SER1"\nenabled = false'), encoding="utf-8")
         self.host.auto_update(self.status(), run=self.run_now)
         self.assertEqual(self.made, [])
+
+    def test_another_signing_key_stops_at_once_and_points_to_reinstall(self):
+        self.host.settings.deck_names = {"bureau": "Office"}
+        self.outcome = deckapp.InstallError(
+            "pm install failed: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]")
+        self.host.auto_update(self.status(), run=self.run_now)
+        self.now += 3600
+        self.host.auto_update(self.status(), run=self.run_now)
+        self.assertEqual(len(self.made), 1, "retrying can't help: stopped after one try")
+        self.assertFalse(self.made[0].plan.replace, "never replaced without the user's yes")
+        toasts = [e for e in self.host.events.items if e["kind"] == "toast"]
+        self.assertEqual(len(toasts), 1)
+        self.assertIn(i18n.tr("upd_fail_signature_body", deck="Office"), toasts[0]["body"])
 
     def test_repeated_failure_notifies_with_retry(self):
         self.outcome = deckapp.InstallError("pm install failed: Failure [INSTALL_FAILED]")

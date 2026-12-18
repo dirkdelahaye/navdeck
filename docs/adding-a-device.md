@@ -145,7 +145,13 @@ what a developer does for a device the app doesn't know yet.
 5. **Install** runs the existing install flow (`POST deck/install`, `build: false`: an installed
    NavDeck installs the deck app it carries, a checkout its last build), with a progress of
    saving → setting up the device → waiting for the hello → ready, and Android's install errors
-   in words (storage full, an older app with another signature, …).
+   in words (storage full, an older app with another signature, …). An app signed with another
+   key (a developer's debug key, the pre-1.0.0 key: `INSTALL_FAILED_UPDATE_INCOMPATIBLE`,
+   `INCONSISTENT_CERTIFICATES`) gets **Remove the old app and install**: after the user
+   confirms, the host runs `adb uninstall com.navdeck` under the device lock and installs again
+   (`POST deck/install {replace: true}`). The device needs no way to uninstall apps itself (a
+   TomTom sat-nav has none), and a deck in full setup gets its start with the device switched
+   on again (see [install.md](install.md), "Changing keys").
 6. **Full setup (J31), rooted devices only:** one question, "This device allows a full setup.
    Let NavDeck set it up?", with what that does on this device (from `GET decks/<name>/setup`).
    A yes runs `POST decks/<name>/setup {mode: "full"}`; "Not now" leaves it simple. Either way

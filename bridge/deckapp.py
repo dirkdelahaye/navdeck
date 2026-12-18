@@ -21,6 +21,7 @@ import argparse
 import datetime as _dt
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -39,6 +40,15 @@ STAMP_ASSET = "assets/build.txt"
 UNKNOWN = "unknown"
 DEVICE_APK = "/data/local/tmp/navdeck.apk"
 COMPONENT = "com.navdeck/.MainActivity"
+PACKAGE = "com.navdeck"
+# pm install's codes for "the installed app was signed with another key" (a developer's debug
+# key, the pre-1.0.0 key): an update can't replace it, only an uninstall first can
+SIGNATURE_ERRORS = ("INSTALL_FAILED_UPDATE_INCOMPATIBLE", "INCONSISTENT_CERTIFICATES")
+
+
+def is_signature_error(text: str) -> bool:
+    """The install failed because the app on the device has another signing key."""
+    return any(code in (text or "") for code in SIGNATURE_ERRORS)
 LOCK_NAME = "navdeck-device.lock"
 # The APK an installed NavDeck ships (docs/install.md), next to bridge/ in the program folder.
 BUNDLED_APK = REPO / "deck-app" / "navdeck.apk"
@@ -358,6 +368,13 @@ class InstallPlan:
     hello_timeout: float = 90     # 0 = don't wait for the hello
     poll: float = 2.0
     status_files: list[Path] = field(default_factory=list)  # where a live bridge writes
+    # the installed app has another signing key and the user agreed to replace it: ``adb
+    # uninstall`` first (the deck's layouts and settings live on the PC, nothing is lost)
+    replace: bool = False
+    uninstall_timeout: float = 60
+    # run under the device lock right after the app is installed and started (before the
+    # hello): the host re-applies what an uninstall reset (fullsetup boot_start)
+    after_install: Callable[[], None] | None = None
 
 
 class Installer:
@@ -388,7 +405,11 @@ class Installer:
                 raise InstallError(f"APK not found: {apk}")
             stamp = read_apk_stamp(Path(apk))
             self.say(f"APK {apk}: build {describe(stamp) or '(no build stamp)'}")
+            if self.plan.replace:
+                self.uninstall()
             self.install(apk)
+            if self.plan.after_install is not None:
+                self.plan.after_install()
             if self.plan.hello_timeout > 0 and stamp:
                 return self.wait_for_hello(stamp)
             return stamp or {}
@@ -420,6 +441,25 @@ class Installer:
         if r.returncode != 0:
             raise InstallError(f"{what} failed (exit {r.returncode}): {out}")
         return out
+
+    def uninstall(self) -> None:
+        """``adb uninstall com.navdeck``: the app signed with another key goes, with its data
+        on the device (nothing NavDeck keeps there: layouts and settings are on the PC). No
+        app to remove is fine."""
+        p = self.plan
+        self.say(f"adb uninstall {PACKAGE} (the installed app has another signing key) …")
+        r = self._run([p.adb, "-s", p.serial, "uninstall", PACKAGE], p.uninstall_timeout,
+                      "adb uninstall")
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        if "Success" in out:
+            self.say("the old app is removed")
+            return
+        # Android 2.3-4.x: DELETE_FAILED_INTERNAL_ERROR; newer: "Unknown package", "not
+        # installed for 0"
+        if re.search(r"DELETE_FAILED_INTERNAL_ERROR|Unknown package|not installed", out):
+            self.say("no NavDeck app on the device to remove")
+            return
+        raise InstallError(f"adb uninstall failed (exit {r.returncode}): {out}")
 
     def install(self, apk: str) -> None:
         p = self.plan
@@ -554,6 +594,10 @@ def cmd_install_apk(argv: list[str]) -> int:
     ap.add_argument("--apk", help="APK to install with --no-build")
     ap.add_argument("--wsl-distro", help="WSL distribution for the build (default Debian)")
     ap.add_argument("--wsl-repo", help="this repo as WSL sees it (default: derived)")
+    ap.add_argument("--replace", action="store_true",
+                    help=f"adb uninstall {PACKAGE} first: for an app signed with another key "
+                    "(INSTALL_FAILED_UPDATE_INCOMPATIBLE). A full setup's start with the "
+                    "device is reset by this: run the full setup again from the NavDeck app")
     ap.add_argument("--no-wait", action="store_true", help="don't wait for the deck's hello")
     ap.add_argument("--hello-timeout", type=float, default=None, help="seconds (default 90)")
     ap.add_argument("--lock-dir", type=Path, help=f"device lock dir (default .git/{LOCK_NAME} "
@@ -579,6 +623,7 @@ def cmd_install_apk(argv: list[str]) -> int:
     except (B.ConfigError, OSError, ValueError) as e:
         print(f"config error: {e}", file=sys.stderr)
         return 2
+    plan.replace = args.replace
     dev = host.device(args.device)
     lock = DeviceLock(args.lock_dir or default_lock_dir(), args.owner,
                       f"install-apk {dev.name}")
