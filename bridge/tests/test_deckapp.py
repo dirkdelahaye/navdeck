@@ -195,8 +195,10 @@ class FakeRunner:
     deck's hello build into status.json)."""
 
     def __init__(self, apk: Path, *, pm_out="Success", pm_timeout=False, build_rc=0,
-                 on_start=None):
+                 on_start=None, uninstall_out="Success", uninstall_rc=0):
         self.apk = apk
+        self.uninstall_out = uninstall_out
+        self.uninstall_rc = uninstall_rc
         self.pm_out = pm_out
         self.pm_timeout = pm_timeout
         self.build_rc = build_rc
@@ -220,6 +222,9 @@ class FakeRunner:
             return ok
         # adb -s <serial> ...
         args = cmd[3:]
+        if args[:1] == ["uninstall"]:
+            return SimpleNamespace(returncode=self.uninstall_rc, stdout=self.uninstall_out + "\n",
+                                   stderr="")
         if args[:2] == ["shell", "pm"]:
             if self.pm_timeout:
                 raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
@@ -318,6 +323,50 @@ class InstallTests(unittest.TestCase):
             self.installer(self.plan(build=False), r).run()
         self.assertFalse(self.lock.path.exists())
         self.assertNotIn("shell am", r.adb_steps())
+
+    def test_signature_error_is_recognised(self):
+        self.assertTrue(deckapp.is_signature_error(
+            "pm install failed: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"))
+        self.assertTrue(deckapp.is_signature_error(
+            "Failure [INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES]"))
+        self.assertFalse(deckapp.is_signature_error("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"))
+        self.assertFalse(deckapp.is_signature_error(""))
+
+    def test_replace_uninstalls_first_then_runs_after_install(self):
+        r = FakeRunner(self.apk)
+        seen = []
+        plan = self.plan(build=False, hello_timeout=0, replace=True)
+        plan.after_install = lambda: seen.append((r.adb_steps()[-1], self.lock.path.is_dir()))
+        self.installer(plan, r).run()
+        self.assertEqual(r.adb_steps()[:2], ["uninstall com.navdeck", "push " + str(self.apk)])
+        self.assertEqual(r.adb_steps()[-2:], ["shell pm", "shell am"])
+        self.assertEqual(seen, [("shell am", True)])  # after the start, under the lock
+        self.assertIn("the old app is removed", self.out)
+
+    def test_no_replace_never_uninstalls(self):
+        r = FakeRunner(self.apk)
+        self.installer(self.plan(build=False, hello_timeout=0), r).run()
+        self.assertNotIn("uninstall com.navdeck", r.adb_steps())
+
+    def test_replace_with_nothing_installed_goes_on(self):
+        for out, rc in (("Failure [DELETE_FAILED_INTERNAL_ERROR]", 0),
+                        ("Failure [not installed for 0]", 1)):
+            self.out.clear()
+            r = FakeRunner(self.apk, uninstall_out=out, uninstall_rc=rc)
+            self.installer(self.plan(build=False, hello_timeout=0, replace=True), r).run()
+            self.assertIn("shell am", r.adb_steps())
+            self.assertIn("no NavDeck app on the device to remove", self.out)
+
+    def test_replace_uninstall_failure_stops_before_install(self):
+        r = FakeRunner(self.apk, uninstall_out="error: device offline", uninstall_rc=1)
+        called = []
+        plan = self.plan(build=False, hello_timeout=0, replace=True)
+        plan.after_install = lambda: called.append(1)
+        with self.assertRaisesRegex(deckapp.InstallError, "adb uninstall failed"):
+            self.installer(plan, r).run()
+        self.assertEqual(r.adb_steps(), ["uninstall com.navdeck"])
+        self.assertEqual(called, [])
+        self.assertFalse(self.lock.path.exists())
 
     def test_pm_hang_times_out(self):
         r = FakeRunner(self.apk, pm_timeout=True)

@@ -127,6 +127,30 @@ public class OnboardingTests
     }
 
     [Fact]
+    public void AnotherSigningKeyOffersToReplaceTheApp()
+    {
+        string[] failed = ["device lock taken (x)", "pm install -r …",
+            "error: pm install failed: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"];
+        Assert.True(Onboarding.NeedsAppReplace(failed));
+        Assert.True(Onboarding.NeedsAppReplace(["Failure [INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES]"]));
+        Assert.False(Onboarding.NeedsAppReplace(["error: pm install failed: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"]));
+        Assert.False(Onboarding.NeedsAppReplace(["error: something new"]));
+        // the words say what to choose, not to uninstall on the device (a sat-nav can't)
+        foreach (var lang in Strings.Languages)
+            Assert.Contains(Strings.TrIn(lang, "ob_replace_go"), Strings.TrIn(lang, "ob_add_fail_signature"));
+        Assert.DoesNotContain("on the device and try again", Strings.TrIn("en", "ob_add_fail_signature"));
+    }
+
+    [Fact]
+    public void ReplacedAppThatLostItsFullSetupSaysSo()
+    {
+        string[] fine = ["adb uninstall com.navdeck (the installed app has another signing key) …",
+            "full setup: starting with the device is on again"];
+        Assert.False(Onboarding.SetupAgain(fine));
+        Assert.True(Onboarding.SetupAgain([.. fine, "full setup needed again: bureau is simple now; choose Set up fully in its menu"]));
+    }
+
+    [Fact]
     public void OnboardingTextAvoidsInternalWords()
     {
         // J27: the setup wizard speaks the user's language from the start

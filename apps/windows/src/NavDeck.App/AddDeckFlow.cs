@@ -23,6 +23,7 @@ public sealed class AddDeckFlow
     private readonly List<(ProgressRing Ring, FontIcon Icon, TextBlock Text)> _steps = [];
     private readonly TextBlock _result = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button _retry = new() { Visibility = Visibility.Collapsed };
+    private readonly Button _replace;
     private readonly ListView _log = new() { SelectionMode = ListViewSelectionMode.None, MaxHeight = 200 };
     private readonly Expander _details = new() { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -76,7 +77,10 @@ public sealed class AddDeckFlow
         _progress.Children.Add(_result);
         _retry.Content = Strings.Tr("ob_add_retry");
         _retry.Click += async (_, _) => { if (AddedDeckPending is { } d) await InstallAsync(d); };
-        _progress.Children.Add(_retry);
+        _replace = ReplaceAppButton.Create(
+            () => _state.Snapshot.Label(AddedDeckPending ?? ""),
+            async () => { if (AddedDeckPending is { } d) await InstallAsync(d, replace: true); });
+        _progress.Children.Add(Ui.Row(8, _retry, _replace));
         _details.Header = Strings.Tr("ob_add_details");
         _details.Content = _log;
         _progress.Children.Add(_details);
@@ -230,12 +234,14 @@ public sealed class AddDeckFlow
 
     /// <summary>The existing install flow (<c>POST deck/install</c>, as the deck card's
     /// install does): an installed NavDeck installs the deck app it carries, a checkout the
-    /// last build; never a build here (that's a developer's step).</summary>
-    private async Task InstallAsync(string deck)
+    /// last build; never a build here (that's a developer's step). <paramref name="replace"/>:
+    /// the user agreed to remove an app signed with another key first.</summary>
+    private async Task InstallAsync(string deck, bool replace = false)
     {
         if (_state.Api is null) return;
         _busy = true;
         _retry.Visibility = Visibility.Collapsed;
+        _replace.Visibility = Visibility.Collapsed;
         _result.Text = "";
         _log.Items.Clear();
         SetStep(1, "running");
@@ -245,7 +251,7 @@ public sealed class AddDeckFlow
         string? state = null;
         try
         {
-            var job = await _state.Api.PostAsync("deck/install", new { deck, build = false });
+            var job = await _state.Api.PostAsync("deck/install", new { deck, build = false, replace });
             var id = job!["id"]!.GetValue<string>();
             while (true)
             {
@@ -273,6 +279,11 @@ public sealed class AddDeckFlow
             SetStep(3, "done");
             _result.Text = Strings.Tr("ob_add_done", ("deck", _state.Snapshot.Label(deck)));
             _result.Foreground = Ui.Res("TdOk");
+            if (Onboarding.SetupAgain(lines))
+            {
+                _result.Text += " " + Strings.Tr("ob_replace_setup_again", ("deck", _state.Snapshot.Label(deck)));
+                _result.Foreground = Ui.Res("TdWarn");
+            }
             AddedDeckPending = null;
             AddedDeck = deck;
             _form.Visibility = Visibility.Collapsed;
@@ -294,6 +305,7 @@ public sealed class AddDeckFlow
         var why = Onboarding.InstallFailureKey(lines);
         Fail(phase, Strings.Tr("ob_add_failed") + (why is null ? "" : " " + Strings.Tr(why)));
         _retry.Visibility = Visibility.Visible;
+        if (Onboarding.NeedsAppReplace(lines)) _replace.Visibility = Visibility.Visible;
         _details.IsExpanded = why is null;
     }
 }

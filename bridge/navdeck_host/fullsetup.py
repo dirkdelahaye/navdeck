@@ -111,8 +111,8 @@ class Step:
 class BootStart(Step):
     """The deck app starts when the device starts. The app's ``BootReceiver``
     (``BOOT_COMPLETED``) ships switched off (``android:enabled="false"``); this switches it on
-    with ``pm enable`` (the component's state survives app updates), restore with ``pm
-    disable``. Root isn't what makes a boot start possible, but it is part of the full setup
+    with ``pm enable`` (the component's state survives app updates, not an uninstall:
+    ``setupmode.reapply_after_replace``), restore with ``pm disable``. Root isn't what makes a boot start possible, but it is part of the full setup
     only: a simple deck is started when it connects. Android 3.1+ only delivers
     ``BOOT_COMPLETED`` to an app that has been started once since it was installed: the install
     does that (``am start``)."""
