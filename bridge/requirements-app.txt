@@ -1,0 +1,4 @@
+# The Windows app's host (python -m navdeck_host) draws the deck with deckrender.py, which needs
+# Pillow. bridge.py itself needs nothing beyond the standard library.
+#   python -m pip install -r requirements-app.txt
+pillow==13.0.0

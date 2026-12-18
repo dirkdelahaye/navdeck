@@ -1,0 +1,22 @@
+# The camera overlay's libraries (bridge/camera.py, docs/install.md "Camera overlay"): aiortc
+# (WebRTC with Home Assistant) and PyAV (H.264 decoding; its wheels carry a GPL build of
+# FFmpeg, which is why the installer doesn't bundle them).
+#
+# The bridge fetches exactly these wheels itself on first use (bridge/camdeps.py, same pins).
+# For a Python of your own instead:
+#   python -m pip install --require-hashes -r requirements-camera.txt
+# The hashes are for CPython 3.14 on 64-bit Windows; elsewhere use the same versions
+# without --require-hashes (pip install aiortc==1.17.0 av==19.0.2).
+aioice==0.15.1 --hash=sha256:f1830fde71051f2cd91405c8a306a263be55967c65da248495380f53c56aca55
+aiortc==1.17.0 --hash=sha256:b9c24008d90313de290a9876e11940f5c44bb29ae9cd256b32afa88f149bdb5a
+av==19.0.2 --hash=sha256:3ce5a1d7b916d13c16ac58f1756f0fee4af2d53f02bc1403e18550b50d375a22
+cffi==2.1.1 --hash=sha256:3222ba5d678f80a030e6afbcc33dc1ae5cb45facabb61cee2c7016b8432fde48
+cryptography==50.0.2 --hash=sha256:7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c
+dnspython==2.9.2 --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8
+google-crc32c==1.9.0 --hash=sha256:af73200fa9791ccd380f3598235dba8d82b8af0905df045b3dc60b59836e8ddd
+ifaddr==0.2.0 --hash=sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pyee==16.1.0 --hash=sha256:45aaa35313906a780c539bd640ffba106d86dd63d3fd46b76d718bd611682995
+pylibsrtp==1.1.0 --hash=sha256:0090ad6c0e8452abd1573a6ec017770d815c16f44de682212886e43f099119db
+pyopenssl==26.4.0 --hash=sha256:f0eb0cb2d581d3ad2b9c489468485e7f2ab6727d08401bcf9d824c3caddf3c1c
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

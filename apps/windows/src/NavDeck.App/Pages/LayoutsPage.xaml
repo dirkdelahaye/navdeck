@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="NavDeck.App.Pages.LayoutsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Padding="32,24,32,32" Spacing="12">
+            <TextBlock x:Name="Heading" Style="{StaticResource TitleTextBlockStyle}" />
+            <!-- which layout, the decks using it, copy, new from HA | deck, deploy -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="LayoutBox" MinWidth="200" SelectionChanged="LayoutBox_Changed" />
+                <TextBlock x:Name="InUse" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="CopyAs" Click="CopyAs_Click" />
+                <Button x:Name="NewFromHa" Click="NewFromHa_Click" />
+                <Border Width="16" />
+                <ComboBox x:Name="DeckBox" MinWidth="140" SelectionChanged="DeckBox_Changed" />
+                <Button x:Name="Deploy" Click="Deploy_Click" />
+            </StackPanel>
+            <InfoBar x:Name="Message" IsClosable="True" />
+            <!-- J12 keys (the simple editor) | J29 the layout file as text; undo/redo; saved -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <RadioButtons x:Name="EditorTabs" MaxColumns="3" SelectionChanged="EditorTabs_Changed" />
+                <Border Width="16" />
+                <!-- Keys: the grid's size (rows × columns, GridResize); shrinking asks before keys go -->
+                <StackPanel x:Name="GridSize" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock x:Name="RowsLabel" VerticalAlignment="Center" />
+                    <NumberBox x:Name="RowsBox" Width="96" Minimum="1" Maximum="12" SpinButtonPlacementMode="Compact"
+                               ValidationMode="InvalidInputOverwritten" ValueChanged="Grid_Changed" />
+                    <TextBlock x:Name="ColsLabel" VerticalAlignment="Center" Margin="6,0,0,0" />
+                    <NumberBox x:Name="ColsBox" Width="96" Minimum="1" Maximum="12" SpinButtonPlacementMode="Compact"
+                               ValidationMode="InvalidInputOverwritten" ValueChanged="Grid_Changed" />
+                    <Border Width="10" />
+                </StackPanel>
+                <Button x:Name="UndoButton" Click="Undo_Click" VerticalAlignment="Center">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="Z" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+                <Button x:Name="RedoButton" Click="Redo_Click" VerticalAlignment="Center">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="Y" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+                <TextBlock x:Name="SaveState" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <Grid ColumnSpacing="24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MinWidth="320" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="8">
+                    <!-- the layout as the deck draws it (deckrender.py), "+" on the free cells -->
+                    <!-- keyboard: arrows select, Enter edits, Alt+arrows move, Delete removes, Esc clears -->
+                    <ContentControl x:Name="EditFocus" IsTabStop="True" UseSystemFocusVisuals="True" HorizontalAlignment="Left"
+                                    KeyDown="Edit_KeyDown" GotFocus="Edit_FocusChanged" LostFocus="Edit_FocusChanged">
+                        <Grid x:Name="EditArea" Width="480" Height="272" Background="Black"
+                              PointerPressed="Edit_PointerPressed" PointerReleased="Edit_PointerReleased">
+                            <Image x:Name="EditImage" Stretch="Fill" />
+                            <Canvas x:Name="EditOverlay" IsHitTestVisible="False" />
+                        </Grid>
+                    </ContentControl>
+
+                    <!-- try the layout: the demo deck (looks only, or live against HA) -->
+                    <Expander x:Name="TryIt" Width="486" HorizontalContentAlignment="Left" Margin="0,8,0,0">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <RadioButtons x:Name="Mode" MaxColumns="2" SelectionChanged="Mode_Changed" />
+                                <Border x:Name="LiveTag" Background="#C42B1C" CornerRadius="4" Padding="8,2" Visibility="Collapsed" VerticalAlignment="Center">
+                                    <TextBlock Text="LIVE" Foreground="White" FontWeight="Bold" FontSize="12" />
+                                </Border>
+                            </StackPanel>
+                            <Border x:Name="DemoFrame" BorderThickness="3" CornerRadius="6" Padding="0" Width="486" HorizontalAlignment="Left">
+                                <!-- keyboard: arrows move, Space/Enter press (Shift: hold), Esc closes a picker; on the confirm overlay Enter = yes, Esc = cancel -->
+                                <ContentControl x:Name="DemoFocus" IsTabStop="True" UseSystemFocusVisuals="True"
+                                                KeyDown="Demo_KeyDown" GotFocus="Demo_FocusChanged" LostFocus="Demo_FocusChanged">
+                                    <Grid x:Name="DemoArea" Width="480" Height="272" Background="Black" PointerPressed="Demo_PointerPressed" PointerReleased="Demo_PointerReleased" PointerExited="Demo_PointerExited" PointerCaptureLost="Demo_PointerExited">
+                                        <Image x:Name="DemoImage" Stretch="Fill" />
+                                        <Canvas x:Name="DemoOverlay" IsHitTestVisible="False" />
+                                    </Grid>
+                                </ContentControl>
+                            </Border>
+                            <TextBlock x:Name="DemoMode" TextWrapping="Wrap" Width="480" Style="{StaticResource CaptionTextBlockStyle}" />
+                            <Button x:Name="Reset" Click="Reset_Click" />
+                            <TextBlock x:Name="LogHead" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <ListView x:Name="DemoLog" Width="480" Height="140" SelectionMode="None" />
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Spacing="12">
+                    <StackPanel x:Name="TextPanel" Spacing="8" Visibility="Collapsed">
+                        <TextBlock x:Name="TextHead" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="TextHint" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBox x:Name="LayoutText" Height="460" MinWidth="320" AcceptsReturn="True" TextWrapping="NoWrap"
+                                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" FontFamily="Cascadia Mono, Consolas"
+                                 FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 TextChanged="LayoutText_Changed" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ValidateText" Click="ValidateText_Click" />
+                            <Button x:Name="UseText" Style="{StaticResource AccentButtonStyle}" Click="UseText_Click" />
+                            <Button x:Name="ShowInExplorer" Click="ShowInExplorer_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="TextStatus" TextWrapping="Wrap" />
+                        <ListView x:Name="TextProblems" MaxHeight="240" SelectionMode="None" IsItemClickEnabled="True" ItemClick="TextProblems_ItemClick" />
+                    </StackPanel>
+                    <!-- J12: the key under the cursor: pick a thing from Home Assistant, what it does, its label -->
+                    <Border x:Name="KeyCard" Style="{StaticResource TdCard}">
+                        <StackPanel x:Name="KeyPanel" Spacing="10" />
+                    </Border>
+                    <!-- J13: the layout's cameras: what makes one pop up, test, a few options; J23 camera support -->
+                    <Border x:Name="CameraCard" Style="{StaticResource TdCard}" Visibility="Collapsed">
+                        <StackPanel x:Name="CameraPanel" Spacing="12" />
+                    </Border>
+                    <TextBlock x:Name="ChecksHead" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ListView x:Name="Checks" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Checks_ItemClick" MaxHeight="300" />
+                    <TextBlock x:Name="HistoryHead" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <ListView x:Name="History" SelectionMode="None" MaxHeight="260" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

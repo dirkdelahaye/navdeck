@@ -1,0 +1,47 @@
+<Project>
+  <!-- The commit this build was made from, stamped at BUILD time (never read from git at run
+       time): NavDeck.Core gets AssemblyMetadata "NavDeckCommit" (short SHA, "-dirty" when
+       tracked files differed from it, "unknown" without git) and "NavDeckVersion" (the repo's
+       VERSION file). AppDirs.BuildStamp shows them: "1.0.0 · 8dc6b14".
+       "NavDeckRepo" is where the update check (J15) looks for releases: owner/name from the
+       repo's REPOSITORY file, the one place it is written down; package.ps1 overrides it with
+       -p:NavDeckRepo=<owner/name> (the release workflow passes github.repository). -->
+  <Target Name="NavDeckStampCommit" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(MSBuildProjectName)' == 'NavDeck.Core'">
+    <PropertyGroup>
+      <_TdRepo>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</_TdRepo>
+    </PropertyGroup>
+    <Exec Command="git -C &quot;$(_TdRepo)&quot; rev-parse --short=7 HEAD" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_TdCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="_TdCommitExit" />
+    </Exec>
+    <Exec Command="git -C &quot;$(_TdRepo)&quot; status --porcelain --untracked-files=no" ConsoleToMSBuild="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true"
+          ContinueOnError="true" Condition="'$(_TdCommitExit)' == '0'">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_TdDirty" />
+    </Exec>
+    <PropertyGroup>
+      <_TdCommit Condition="'$(_TdCommitExit)' != '0' or '$(_TdCommit)' == ''">unknown</_TdCommit>
+      <_TdCommit Condition="'$(_TdCommit)' != 'unknown' and '$(_TdDirty)' != ''">$(_TdCommit)-dirty</_TdCommit>
+      <_TdRepoName Condition="'$(NavDeckRepo)' != ''">$(NavDeckRepo)</_TdRepoName>
+      <_TdRepoName Condition="'$(_TdRepoName)' == '' and Exists('$(_TdRepo)\REPOSITORY')">$([System.IO.File]::ReadAllText('$(_TdRepo)\REPOSITORY').Trim())</_TdRepoName>
+      <_TdVersion Condition="Exists('$(_TdRepo)\VERSION')">$([System.IO.File]::ReadAllText('$(_TdRepo)\VERSION').Trim())</_TdVersion>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>NavDeckCommit</_Parameter1>
+        <_Parameter2>$(_TdCommit)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>NavDeckVersion</_Parameter1>
+        <_Parameter2>$(_TdVersion)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>NavDeckRepo</_Parameter1>
+        <_Parameter2>$(_TdRepoName)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+</Project>

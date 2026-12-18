@@ -1,0 +1,37 @@
+NavDeck
+Copyright 2026 The NavDeck authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party material, each under its own licence:
+
+* Material Symbols (deck/icons/src/*.svg, and the PNGs generated from them in deck/icons/)
+  Copyright Google LLC. Apache License 2.0 (deck/icons/LICENSE).
+  https://github.com/google/material-design-icons
+  The SVGs are unmodified apart from their file names; the PNGs are white rasterisations
+  made by deck/icons/build_icons.sh (see deck/icons/SOURCE.md).
+
+* Roboto Medium (deck/fonts/Roboto-Medium.ttf)
+  Copyright 2011 Google Inc. Apache License 2.0 (deck/fonts/LICENSE).
+  https://github.com/googlefonts/roboto  Unmodified. "Roboto" is a trademark of Google.
+
+The Windows installer built by apps/windows/package.ps1 (not part of this source tree) also
+bundles, unmodified, under their own licences:
+
+* The Python embeddable distribution (Python Software Foundation License).
+* Pillow (MIT-CMU licence).
+* The .NET runtime and the Windows App SDK (MIT licence, Microsoft).
+* H.NotifyIcon (MIT licence).
+
+Not bundled: the camera overlay (bridge/camera.py) downloads, on first use and from PyPI,
+pinned and hash-checked wheels of aiortc (BSD-3-Clause), aioice (BSD-3-Clause), PyAV
+(BSD-3-Clause; its Windows wheel contains FFmpeg built with libx264/libx265, under the GNU
+GPL v2 or later, plus libvpx, dav1d, opus and others under their own licences), pylibsrtp
+(BSD-3-Clause, with libsrtp), cryptography (Apache-2.0 or BSD-3-Clause, with OpenSSL,
+Apache-2.0), pyOpenSSL (Apache-2.0), cffi (MIT-0), pycparser (BSD-3-Clause), google-crc32c
+(Apache-2.0), pyee (MIT), dnspython (ISC), ifaddr (MIT) and typing_extensions (PSF-2.0).
+NavDeck doesn't distribute them; the list and why are in bridge/camdeps.py and
+docs/install.md "Camera overlay".
+
+TomTom, GO and HTC are trademarks of their respective owners. NavDeck is not affiliated with
+or endorsed by TomTom, HTC, Google or the Home Assistant project.

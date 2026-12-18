@@ -1,0 +1,249 @@
+# Release: builds the deck app (APK), the Windows app with its bundled Python, and the
+# installer, then publishes a GitHub Release with NavDeck-Setup-<version>.exe, navdeck.apk,
+# SHA256SUMS.txt and notes made from the commits since the previous tag. docs/install.md
+# ("Releases") has the setup (signing key secret) and how to cut a release.
+#
+#   push a tag v<VERSION>          -> publish (the tag must equal the VERSION file)
+#   workflow_dispatch              -> dry run: everything is built, nothing is published;
+#   push to release-dryrun/<name>     the files land in the run's "release-dryrun" artifact
+#
+# Repo-agnostic: it uses github.repository and the built-in GITHUB_TOKEN, so a fork or a fresh
+# public copy works once its own secrets are set.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release-dryrun/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+      commit: ${{ steps.v.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: v
+        run: |
+          version=$(tr -d ' \r\n' < VERSION)
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::VERSION must look like 1.2.3, not '$version'"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] \
+              || { echo "::error::tag $GITHUB_REF_NAME doesn't match VERSION ($version): bump VERSION, commit, tag that commit"; exit 1; }
+            publish=true
+          else
+            publish=false
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "publish=$publish"
+            echo "commit=$(git rev-parse --short=10 HEAD)"
+          } >> "$GITHUB_OUTPUT"
+          echo "NavDeck $version, publish=$publish" >> "$GITHUB_STEP_SUMMARY"
+
+  apk:
+    name: Deck app (APK)
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DEXTOOLS: ${{ github.workspace }}/.dextools
+      # The same toolchain as apps/android/README.md (Debian aapt + apksigner, d8 from r8.jar).
+      ANDROID_JAR_URL: https://repo1.maven.org/maven2/com/google/android/android/4.0.1.2/android-4.0.1.2.jar
+      ANDROID_JAR_SHA256: be93b1f39060c03ceefc936027e2e3a06e77b11049bd747dba2699a18db3c8fd
+      R8_JAR_URL: https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.5.35/r8-8.5.35.jar
+      R8_JAR_SHA256: 4733945987ee0a840fafc34080b135259e01678412e07212b23f706334290294
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: aapt + apksigner
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq aapt apksigner
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .dextools
+          key: dextools-${{ env.ANDROID_JAR_SHA256 }}-${{ env.R8_JAR_SHA256 }}
+      - name: Fetch android.jar + r8.jar and verify their checksums
+        run: |
+          mkdir -p "$DEXTOOLS"
+          [ -f "$DEXTOOLS/android-4.0.1.2.jar" ] || curl -fsSL --retry 3 -o "$DEXTOOLS/android-4.0.1.2.jar" "$ANDROID_JAR_URL"
+          [ -f "$DEXTOOLS/r8.jar" ] || curl -fsSL --retry 3 -o "$DEXTOOLS/r8.jar" "$R8_JAR_URL"
+          printf '%s  %s\n%s  %s\n' "$ANDROID_JAR_SHA256" "$DEXTOOLS/android-4.0.1.2.jar" \
+                                     "$R8_JAR_SHA256" "$DEXTOOLS/r8.jar" | sha256sum -c -
+
+      # The signing key: NAVDECK_KEYSTORE_B64 (the keystore file, base64). It must be the key
+      # the decks' app is already signed with, or `pm install -r` refuses the update.
+      # A dry run without the secret signs with a throwaway key (fine to test the pipeline,
+      # never published).
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.NAVDECK_KEYSTORE_B64 }}
+          PUBLISH: ${{ needs.meta.outputs.publish }}
+        run: |
+          umask 077
+          ks="$RUNNER_TEMP/navdeck-release.keystore"
+          if [ -n "$KS_B64" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$ks"
+            echo "signing with the NAVDECK_KEYSTORE_B64 key"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::no NAVDECK_KEYSTORE_B64 secret: a release needs the decks' signing key (docs/install.md, Releases)"
+            exit 1
+          else
+            echo "::warning::no NAVDECK_KEYSTORE_B64 secret: this dry run signs with a throwaway key"
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass android -keypass android \
+              -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=NavDeck dry run' 2>/dev/null
+            echo "THROWAWAY_KEY=1" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE=$ks" >> "$GITHUB_ENV"
+
+      - name: Build (apps/android/build.sh)
+        env:
+          OUT: ${{ runner.temp }}/apk
+          BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
+          NAVDECK_BUILD_ENV: /dev/null          # nothing from a build.env on a runner
+          KEYSTORE_PASS: ${{ secrets.NAVDECK_KEYSTORE_PASS || 'android' }}
+          KEY_PASS: ${{ secrets.NAVDECK_KEY_PASS || secrets.NAVDECK_KEYSTORE_PASS || 'android' }}
+          KEY_ALIAS: ${{ secrets.NAVDECK_KEY_ALIAS }}
+        run: sh apps/android/build.sh
+
+      # The release must carry the same signing certificate as the decks' current app.
+      # NAVDECK_APK_CERT_SHA256 (a repository *variable*: a certificate hash is public) pins it.
+      - name: Signing certificate matches
+        env:
+          WANT: ${{ vars.NAVDECK_APK_CERT_SHA256 }}
+          PUBLISH: ${{ needs.meta.outputs.publish }}
+        run: |
+          apk="$RUNNER_TEMP/apk/navdeck.apk"
+          got=$(apksigner verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ': ' | tr A-F a-f)
+          want=$(printf '%s' "$WANT" | tr -d ': ' | tr A-F a-f)
+          echo "APK signer SHA-256: $got"
+          echo "APK signer SHA-256: \`$got\`" >> "$GITHUB_STEP_SUMMARY"
+          unzip -p "$apk" assets/build.txt
+          if [ -z "$want" ]; then
+            if [ "$PUBLISH" = true ]; then
+              echo "::error::set the repository variable NAVDECK_APK_CERT_SHA256 (docs/install.md, Releases)"; exit 1
+            fi
+            echo "::warning::NAVDECK_APK_CERT_SHA256 isn't set: the signer isn't checked"
+          elif [ "$got" != "$want" ]; then
+            if [ "${THROWAWAY_KEY:-}" = 1 ]; then
+              echo "::notice::throwaway key (dry run): the signer differs from NAVDECK_APK_CERT_SHA256, as expected"
+            else
+              echo "::error::the APK is signed with $got, not NAVDECK_APK_CERT_SHA256 ($want): decks would refuse it"; exit 1
+            fi
+          fi
+      - name: Forget the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/navdeck-release.keystore"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: apk
+          path: ${{ runner.temp }}/apk/navdeck.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: App + installer
+    needs: [meta, apk]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: apk
+          path: ${{ runner.temp }}/apk
+      - name: Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "no ISCC.exe" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Package (apps/windows/package.ps1)
+        shell: pwsh
+        run: >-
+          ./apps/windows/package.ps1 -Version "${{ needs.meta.outputs.version }}"
+          -Apk "$env:RUNNER_TEMP/apk/navdeck.apk" -Iscc "$env:ISCC"
+          -RepoUrl "${{ github.server_url }}/${{ github.repository }}"
+      - name: The staged host runs on the bundled Python
+        shell: pwsh
+        run: ./apps/windows/installer/smoke-host.ps1 -Dir dist/stage/NavDeck -Data "$env:RUNNER_TEMP/navdeck-smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: installer
+          path: dist/NavDeck-Setup-${{ needs.meta.outputs.version }}.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: ${{ needs.meta.outputs.publish == 'true' && 'Publish' || 'Dry run (nothing published)' }}
+    needs: [meta, apk, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write          # gh release create (only used when publishing)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0       # tags + history for the notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: ${{ runner.temp }}/in
+      # The app's update check (J15, apps/windows/src/NavDeck.Core/Updates.cs) depends on these
+      # names: it picks the asset NavDeck-Setup-<version>.exe and verifies the download against
+      # GitHub's asset digest or, failing that, its line in SHA256SUMS.txt. Keep both.
+      - name: Files, checksums, notes
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          cp "$RUNNER_TEMP/in/installer/NavDeck-Setup-$VERSION.exe" "$RUNNER_TEMP/in/apk/navdeck.apk" "$out/"
+          (cd "$out" && sha256sum "NavDeck-Setup-$VERSION.exe" navdeck.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          sh .github/scripts/release-notes.sh HEAD "$VERSION" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "$out/SHA256SUMS.txt" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the GitHub Release
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "NavDeck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "NavDeck-Setup-$VERSION.exe" navdeck.apk SHA256SUMS.txt
+      - name: Keep the dry run's files
+        if: needs.meta.outputs.publish != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-dryrun
+          path: |
+            ${{ runner.temp }}/release
+            ${{ runner.temp }}/notes.md
+          retention-days: 7

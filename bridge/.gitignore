@@ -1,0 +1,37 @@
+# Secrets: never commit tokens. Keep the real token outside the project
+# (HA_TOKEN env var or homeassistant.token_file); these patterns are a backstop.
+*token*
+!*token*.py
+*.token
+*secret*
+*.secret
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+
+# Local overrides (this machine only: adb serials and the like)
+actions.local.toml
+bridge.local.toml
+*.local.toml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Host-side health file written by bridge.py, read by the Windows app's host
+status.json
+status.json.tmp
+bridge.out.log
+bridge.err.log
+
+# Deploy state written by bridge.py deploy / the running bridge (docs/layouts.md)
+decks.json
+decks.json.tmp
+
+# The real host config is per user (%APPDATA%/NavDeck/bridge.toml, docs/install.md); a
+# checkout-side bridge.toml (dev runs before migrating) holds a personal HA URL: never commit it.
+bridge.toml

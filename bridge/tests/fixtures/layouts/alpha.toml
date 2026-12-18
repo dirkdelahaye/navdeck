@@ -1,0 +1,82 @@
+#:schema https://raw.githubusercontent.com/owner/navdeck/main/docs/layout-schema.json
+# NavDeck layout -- see docs/layouts.md. Canonical form, written by `bridge.py fmt`:
+# comments are not kept; put free text in `notes`.
+
+[layout]
+title = { en = "Alpha", nl = "Alfa" }
+rows = 3
+cols = 5
+key_color = "#1E1F22"
+notes = "Test fixture. Never point tests at deck/layouts/."
+
+[notify]
+entity = "input_text.fixture_notify"
+
+[tiles.t_temp]
+row = 0
+col = 0
+label = "Temp"
+icon = "thermometer"
+icon_color = "#ff9e64"
+entity = "sensor.fixture_temp"
+decimals = 1
+suffix = "°C"
+
+[tiles.t_ac]
+row = 0
+col = 1
+label = { en = "AC", nl = "Airco" }
+icon = "ac_unit"
+entity = "climate.fixture"
+format = "{label} {attr_temperature:.0f}°"
+state_labels = { heat = { en = "Heat", nl = "Warm" }, cool = "Cool" }
+off_text = { en = "Off", nl = "Uit" }
+
+[pickers.p_mode]
+row = 1
+col = 0
+label = { en = "Mode", nl = "Modus" }
+icon = "device_thermostat"
+options = ["m_off", "m_heat"]
+
+[buttons.b_up]
+row = 1
+col = 1
+label = "+1°"
+style = "step_up"
+type = "service"
+service = "script.fixture_step"
+data = { delta = 1 }
+
+[buttons.b_light]
+row = 2
+col = 0
+label = { en = "Light", nl = "Licht" }
+icon = "lightbulb"
+active_color = "#3a2c10"
+active_icon_color = "#ffc94a"
+type = "service"
+service = "light.toggle"
+target = { entity_id = "light.fixture" }
+state_entity = "light.fixture"
+active_when = { state = "on" }
+
+[buttons.m_off]
+label = { en = "Off", nl = "Uit" }
+icon = "power_settings_new"
+type = "service"
+service = "climate.set_hvac_mode"
+target = { entity_id = "climate.fixture" }
+data = { hvac_mode = "off" }
+state_entity = "climate.fixture"
+active_when = { state = "off" }
+
+[buttons.m_heat]
+label = "Heat"
+icon = "heat"
+type = "service"
+service = "climate.set_hvac_mode"
+target = { entity_id = "climate.fixture" }
+data = { hvac_mode = "heat" }
+state_entity = "climate.fixture"
+active_when = { state = "heat" }

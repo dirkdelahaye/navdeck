@@ -1,0 +1,14 @@
+# Normalize line endings in the repo to LF; Git converts to the platform's
+# native line ending on checkout where that matters, and warns about nothing.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF so they still work if opened/edited on Windows
+# outside an editor that normalizes them.
+*.ps1 text eol=crlf
+
+# Always-binary assets: never touch line endings in these.
+*.png binary
+*.stl binary
+*.ttf binary
+*.pdf binary
+*.ico binary

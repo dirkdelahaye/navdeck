@@ -1,0 +1,209 @@
+# NavDeck -> Home Assistant mapping: generic example of every feature.
+# The real mapping goes in actions.toml (git-ignored).
+#
+# Entity ids below are examples: use your own. Button and tile ids must match [button.<id>] in the deck layout.
+#
+# The token is NEVER stored here: use the HA_TOKEN environment variable or
+# homeassistant.token_file (a path outside this project folder).
+
+[bridge]
+host = "127.0.0.1"        # where the forwarded port listens on this PC
+port = 7070               # host side of `adb forward tcp:<port> tcp:<device_port>`
+device_port = 7070        # deck binary's port on the TomTom
+adb_forward = true        # run `adb forward` before every (re)connect
+adb_path = "adb"          # or a full path, e.g. "C:/platform-tools/adb.exe"
+adb_serial = ""           # set if more than one adb device is attached
+backoff_min = 0.5         # reconnect backoff, seconds (doubles up to backoff_max)
+backoff_max = 10
+max_queue_age = 10        # drop presses that waited longer than this for HA
+status_file = "status.json"  # health file for tray.ps1, next to this config; "" = off
+default_cooldown = 0.3    # seconds; per button+event, can be overridden per button
+
+[homeassistant]
+url = "http://homeassistant.local:8123"   # CHANGE ME: your HA base URL
+# token_file = "~/.config/navdeck/ha_token"   # outside the project; HA_TOKEN env wins
+timeout = 5
+verify_tls = true
+
+[state]
+poll_interval = 5         # GET /api/states/<entity> for every watched entity, each round
+resend_interval = 30      # full re-send of all tiles/states (0 = only on connect + changes)
+heartbeat_interval = 5    # re-send the status line; keep < 15 (the deck drops a link silent 15 s)
+
+# ---------------------------------------------------------------------------
+# Buttons (deck -> HA)
+#
+# Shorthand (action on press):
+#   [buttons.<id>]
+#   type = "service"
+#   service = "<domain>.<service>"
+#   target = { entity_id = "..." }     # entities/areas; merged into the REST body
+#   data = { brightness_pct = 50 }     # service parameters
+#   timeout = 15                       # optional, seconds (default homeassistant.timeout)
+#
+# Separate press/release actions:
+#   [buttons.<id>.press]   ...
+#   [buttons.<id>.release] ...
+#
+# A long press (~0.5 s) and confirmation on the deck (docs/layouts.md "Tap and hold"):
+#   hold = { type = "service", service = "light.turn_on", confirm = true }
+#   confirm = true          # the tap: the deck asks first; unconfirmed presses are refused
+#
+# Webhook:
+#   type = "webhook"
+#   webhook_id = "..."      # POST /api/webhook/<id>, body = data + {button, event, ts}
+#
+# Optional feedback (host -> deck {"type":"state"}; lit while true,
+# no data / unavailable / HA unreachable = unlit):
+#   state_entity = "light.x"
+#   active_when = { state = "on" }     # the default; also state_not = "...",
+#                                      # attributes = { temperature = 21 }; all must hold
+# ---------------------------------------------------------------------------
+
+[buttons.b0]
+label = "TV kijken"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.living_tv" }
+
+[buttons.b1]
+label = "Living alles uit"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.living_all_off" }
+
+[buttons.b2]
+label = "Spots living"
+type = "service"
+service = "light.toggle"
+target = { entity_id = ["light.living_spots_sofa", "light.living_spots_front"] }
+state_entity = "light.living_spots_sofa"
+
+[buttons.b3]
+label = "Landing"
+type = "service"
+service = "light.toggle"
+target = { entity_id = "light.landing_upstairs" }
+state_entity = "light.landing_upstairs"     # lit while the light is on
+
+[buttons.b4]
+label = "TV play/pause"
+type = "service"
+service = "media_player.media_play_pause"
+target = { entity_id = "media_player.living_tv" }
+state_entity = "media_player.living_tv"
+active_when = { state = ["playing", "on"] }
+
+# Hold-to-move: screens go up while held, stop on release.
+[buttons.b5]
+label = "Screens op (vasthouden)"
+cooldown = 0
+[buttons.b5.press]
+type = "service"
+service = "cover.open_cover"
+target = { entity_id = ["cover.living_blind_left", "cover.living_blind_middle", "cover.living_blind_right"] }
+[buttons.b5.release]
+type = "service"
+service = "cover.stop_cover"
+target = { entity_id = ["cover.living_blind_left", "cover.living_blind_middle", "cover.living_blind_right"] }
+
+[buttons.b6]
+label = "Screens neer (vasthouden)"
+cooldown = 0
+[buttons.b6.press]
+type = "service"
+service = "cover.close_cover"
+target = { entity_id = ["cover.living_blind_left", "cover.living_blind_middle", "cover.living_blind_right"] }
+[buttons.b6.release]
+type = "service"
+service = "cover.stop_cover"
+target = { entity_id = ["cover.living_blind_left", "cover.living_blind_middle", "cover.living_blind_right"] }
+
+[buttons.b7]
+label = "Brightness 50%"
+type = "service"
+service = "light.turn_on"
+target = { entity_id = "light.kids_room" }
+data = { brightness_pct = 50 }
+
+[buttons.b8]
+label = "Tuin sfeer"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.garden_lights" }
+
+# A script with fields is called directly with its fields in data. It runs
+# synchronously, so give it a longer timeout.
+[buttons.b9]
+label = "Airco 21°"
+cooldown = 5
+type = "service"
+service = "script.office_ac_set"
+data = { temperatuur = 21 }
+timeout = 15
+state_entity = "climate.office"
+active_when = { state_not = "off", attributes = { temperature = 21 } }
+
+# Webhook example: needs an HA automation with a Webhook trigger using this id
+# (not created by this project). The body includes button/event/ts.
+[buttons.b10]
+label = "Webhook demo"
+type = "webhook"
+webhook_id = "navdeck-b10-change-me"
+
+# Push-to-talk ("hey HAL" without the wake word): a tap makes the deck record until you
+# stop talking (or 8 s), Home Assistant Assist answers, the deck plays the spoken answer.
+# Needs a deck with a microphone (the Android deck) and the [voice] section below.
+[buttons.b11]
+label = "HAL"
+type = "voice"
+cooldown = 1
+
+# ---------------------------------------------------------------------------
+# Voice (push-to-talk via HA Assist; bridge/assist.py, docs/protocol.md "Voice")
+# ---------------------------------------------------------------------------
+[voice]
+enabled = true            # needs the HA token; off in --dry-run
+pipeline = ""             # Assist pipeline id; "" = HA's preferred pipeline
+timeout = 30              # seconds for one utterance (STT + agent + TTS)
+tts_format = "ogg"        # answer file format: the TomTom ROM only decodes Ogg Vorbis and WAV,
+                          # not mp3 (HA's pipeline TTS default); "" = use the pipeline's mp3
+mic_gain = 48             # GO 5000 codec "TT Mic Gain" (0..64), set over adb on every
+                          # link; it sits at 0 (nearly silent). -1 = leave it alone
+
+# ---------------------------------------------------------------------------
+# Tiles (display only, host -> deck {"type":"tile"})
+#
+#   entity            entity id (required)
+#   attribute         use this attribute instead of the state
+#   decimals          round numeric values
+#   suffix / unit     appended by the default format
+#   format            default "{value}{suffix}"; fields: value, raw, state,
+#                     label, suffix, attr_<attribute name>
+#   state_labels      state -> label (for {label})
+#   state_formats     state -> format override; off_text = shorthand for "off"
+#   unavailable_text  default "--" (also used when HA can't be reached)
+#   formatter         code hook from bridge.FORMATTERS, e.g. "climate"
+# ---------------------------------------------------------------------------
+
+[tiles.t_temp]
+entity = "sensor.office_temperature"
+decimals = 1
+suffix = "°C"                                  # 19.0°C
+
+[tiles.t_target]
+entity = "climate.office"
+attribute = "temperature"
+decimals = 0
+suffix = "°"                                   # 21°
+
+[tiles.t_ac]
+entity = "climate.office"
+state_labels = { heat = "Heat", heat_cool = "Auto", cool = "Cool", dry = "Dry", fan_only = "Fan" }
+format = "{label} {attr_temperature:.0f}°"     # Heat 21°
+off_text = "Uit"
+state_formats = { dry = "{label}", fan_only = "{label}" }
+
+[tiles.t_ac_hook]                              # same output as t_ac, via the code hook
+entity = "climate.office"
+formatter = "climate"

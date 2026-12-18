@@ -1,0 +1,13 @@
+# OS/editor cruft
+.DS_Store
+Thumbs.db
+
+# bridge.py runtime logs (a bridge started by hand)
+/bridge/*.log
+
+# Installer builds (apps/windows/package.ps1, docs/install.md)
+/dist/
+
+# Your own layouts (deck/layouts is the dev checkout's library): only the example is shared
+/deck/layouts/*.toml
+!/deck/layouts/example.toml

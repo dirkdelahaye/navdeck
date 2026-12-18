@@ -1,0 +1,69 @@
+# Example host config for bridge.py (copy to bridge.toml). See ../docs/layouts.md.
+#
+# This file holds HOST settings only. What a deck shows and does lives in a layout,
+# ../deck/layouts/<name>.toml, deployed with:  python bridge.py deploy <layout> --device <deck>
+
+[bridge]
+host = "127.0.0.1"          # where the decks' forwarded ports are reachable
+device_port = 7070          # the deck app's port on the device (same for every deck)
+adb_forward = true          # run `adb -s <serial> forward tcp:<port> tcp:7070` before connecting
+adb_path = "adb"            # or a full path to adb.exe
+connect_timeout = 5
+backoff_min = 0.5           # reconnect backoff, seconds
+backoff_max = 10
+max_queue_age = 10          # drop presses that waited longer than this for HA
+default_cooldown = 0.4      # per button+event, for buttons without their own cooldown
+status_file = "status.json" # health file for the tray app; "" = off
+language = "en"             # default layout language; per deck below, or in decks.json
+layouts_dir = "../deck/layouts"   # the layout library (relative to this file)
+decks_file = "decks.json"   # deploy state, machine-written
+
+[homeassistant]
+url = "http://homeassistant.local:8123"
+token_file = "~/.config/navdeck/ha_token"   # outside the project; or set HA_TOKEN
+timeout = 5
+verify_tls = true
+
+[state]
+source = "auto"             # "auto": live updates over HA's websocket, polling while it is down;
+                            # "poll": always poll GET /api/states (the old way)
+poll_interval = 2           # seconds between HA state polls (fallback / source = "poll")
+auth_retry = 300            # seconds between retries while HA rejects the token (or there is
+                            # none); a changed token file is retried at once
+resend_interval = 30        # full re-send of every tile/state
+heartbeat_interval = 5      # status line re-send; keep < 15 (the deck drops a link silent 15 s)
+
+[voice]                     # push-to-talk via HA Assist (assist.py); buttons with type = "voice"
+enabled = true              # needs the HA token; off in --dry-run
+pipeline = ""               # Assist pipeline id; "" = HA's preferred pipeline
+timeout = 30                # seconds for one utterance (STT + agent + TTS)
+mic_gain = -1               # codec capture gain set over adb on every link (alsa_amixer
+                            # "TT Mic Gain", 0..64, the TomTom GO 5000); -1 = leave the mic alone.
+                            # Per deck: [devices.<name>] mic_gain
+
+# One table per deck. The key is its friendly name (--device <name>).
+# [install]                 # optional, for `bridge.py install-apk` (README "Installing the deck app")
+# apk = "C:/Users/you/Projects/deckapp-build/navdeck.apk"   # what --no-build installs; default:
+#                                     # an installed NavDeck's bundled APK, else build.sh's output
+#                                     # (../deckapp-build next to the checkout, docs/install.md)
+# wsl_distro = "Debian"
+# wsl_repo = "/mnt/c/path/to/TomTom"   # default: derived from this checkout's Windows path
+
+# Per-device keys (../docs/adding-a-device.md):
+#   enabled = false          keep the table, but never reach the deck
+#   mic_gain = 48            this deck's codec gain (overrides [voice] mic_gain; -1 = leave)
+#   dismiss_overlays = true  press back on a nameless full-screen overlay (the TomTom's
+#                            "connected to your computer" screen); off by default
+
+[devices.bureau]
+serial = "169.254.255.1:5555"     # adb serial (required when there is more than one deck)
+port = 7070                       # host port, unique per deck
+layout = "example"                # used until `deploy` says otherwise
+language = "nl"
+mic_gain = 48                     # a TomTom GO 5000: its mic is nearly silent at gain 0
+dismiss_overlays = true
+
+[devices.keuken]
+serial = "0123456789ABCDEF"       # keep real serials in bridge.local.toml
+port = 7071
+layout = "example"                # the same layout can run on several decks

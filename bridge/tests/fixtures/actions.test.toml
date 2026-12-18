@@ -1,0 +1,157 @@
+# FROZEN TEST FIXTURE for tests/test_bridge.py -- do not edit to follow the
+# live layout. It is a snapshot of the office mapping (actions.toml) with the
+# original ac_19/ac_21/ac_23/ac_off preset buttons, so the tile, feedback,
+# poller and end-to-end tests keep a fixed set of ids and entities. Changing
+# the live bridge/actions.toml must never break the tests.
+
+[bridge]
+host = "127.0.0.1"
+port = 7070
+device_port = 7070
+adb_forward = true
+adb_path = "adb"          # or a full path to adb.exe
+adb_serial = ""
+backoff_min = 0.5
+backoff_max = 10
+max_queue_age = 10
+default_cooldown = 0.4    # seconds, per button+event (stops double-tap toggles)
+
+[homeassistant]
+url = "http://homeassistant.local:8123"
+timeout = 5
+verify_tls = true
+
+[state]
+poll_interval = 2         # seconds between GET /api/states/<entity> rounds
+resend_interval = 30      # full re-send; keeps the deck's 60 s stale timer from firing
+heartbeat_interval = 5    # re-send the status line; keep < 15 (the deck drops a link silent 15 s)
+
+# ---------------------------------------------------------------------------
+# One-shot audio+ticker notifications (deck plays/speaks + shows a banner).
+# input_text.navdeck_notificatie is set by script.office_announce (HA's
+# central "speak in the office" chokepoint) -- every announcement that already
+# goes through that script reaches the deck for free. Polled like a tile, but
+# only its CHANGES are pushed (as "notify"), never resent on a timer.
+# ---------------------------------------------------------------------------
+
+[notify]
+entity = "input_text.navdeck_notificatie"
+
+# ---------------------------------------------------------------------------
+# Row 0: tiles (display only)
+# ---------------------------------------------------------------------------
+
+[tiles.temp]
+label = "Temp"
+entity = "sensor.office_temperature"
+decimals = 1
+suffix = "°C"                       # -> 19.0°C
+
+[tiles.humidity]
+label = "Vocht"
+entity = "sensor.office_humidity"
+decimals = 0
+suffix = "%"                        # -> 54%
+
+[tiles.pc_power]
+label = "PC"
+entity = "sensor.pc_power"
+decimals = 0
+suffix = " W"                       # -> 14 W
+
+[tiles.ac_status]
+label = "Airco"
+entity = "climate.office"
+state_labels = { heat = "Heat", heat_cool = "Auto", cool = "Cool", dry = "Dry", fan_only = "Fan" }
+format = "{label} {attr_temperature:.0f}°"          # -> Heat 21°, Auto 21°, Cool 23°
+off_text = "Uit"
+state_formats = { dry = "{label}", fan_only = "{label}" }   # -> Dry, Fan
+
+# ---------------------------------------------------------------------------
+# Row 1: AC
+# The script picks heat vs heat_cool from the central-heating state and sets
+# fan Auto; it runs synchronously, so allow a longer timeout.
+# ---------------------------------------------------------------------------
+
+[buttons.ac_19]
+label = "19°"
+type = "service"
+service = "script.office_ac_set"
+data = { temperatuur = 19 }
+timeout = 15
+cooldown = 1.0
+state_entity = "climate.office"
+active_when = { state_not = "off", attributes = { temperature = 19 } }
+
+[buttons.ac_21]
+label = "21°"
+type = "service"
+service = "script.office_ac_set"
+data = { temperatuur = 21 }
+timeout = 15
+cooldown = 1.0
+state_entity = "climate.office"
+active_when = { state_not = "off", attributes = { temperature = 21 } }
+
+[buttons.ac_23]
+label = "23°"
+type = "service"
+service = "script.office_ac_set"
+data = { temperatuur = 23 }
+timeout = 15
+cooldown = 1.0
+state_entity = "climate.office"
+active_when = { state_not = "off", attributes = { temperature = 23 } }
+
+[buttons.ac_off]
+label = "Airco uit"
+type = "service"
+service = "climate.turn_off"
+target = { entity_id = "climate.office" }
+timeout = 10
+cooldown = 1.0
+state_entity = "climate.office"
+active_when = { state = "off" }
+
+# ---------------------------------------------------------------------------
+# Row 2: lights
+# Note: automation "BUREAU - Staanlamp volgt groot licht" may switch the
+# staanlamp along with light_boven.
+# ---------------------------------------------------------------------------
+
+[buttons.light_boven]
+label = "Licht boven"
+type = "service"
+service = "light.toggle"
+target = { entity_id = "light.office_ceiling" }
+state_entity = "light.office_ceiling"
+active_when = { state = "on" }
+
+[buttons.staanlamp]
+label = "Staanlamp"
+type = "service"
+service = "light.toggle"
+target = { entity_id = "light.office_floor_lamp" }
+state_entity = "light.office_floor_lamp"
+active_when = { state = "on" }
+
+[buttons.werkmodus]
+label = "Werkmodus"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.office_work" }
+
+[buttons.office_off]
+label = "Bureau uit"
+type = "service"
+service = "light.turn_off"
+target = { entity_id = ["light.office_ceiling", "light.office_floor_lamp", "light.office_desk_lamp"] }
+
+# Push-to-talk key (fixture only; the live layout has no voice key yet).
+[buttons.hal]
+label = "HAL"
+type = "voice"
+
+[voice]
+pipeline = ""
+mic_gain = 48

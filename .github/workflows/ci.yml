@@ -1,0 +1,121 @@
+# CI: bridge unit tests (Windows = the real target, plus Linux), the Windows app (WinUI 3,
+# .NET 10: build + tests), and a compile check of the Android deck app against the API 15
+# android.jar. Fixtures only: no secrets, no HA, no device.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bridge:
+    name: Bridge tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: bridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: bridge/requirements-app.txt
+      # bridge.py is stdlib-only; the host's deck pictures (deckrender.py) need Pillow.
+      - run: python -m pip install -r requirements-app.txt
+      - name: Unit tests
+        run: python -m unittest discover -s tests
+      - name: Layouts are canonical
+        run: python bridge.py fmt --check ../deck/layouts/*.toml
+
+  windows-app:
+    name: Windows app (WinUI 3, .NET 10)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+      # the host draws the deck with deckrender.py (Pillow); the app's tests start the host
+      - run: python -m pip install pillow
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Generated files are current (strings from i18n.py, geometry from deckrender.py)
+        run: |
+          python apps/windows/tools/gen_strings.py --check
+          python apps/windows/tools/deck_geometry.py --check
+      - name: Build the app
+        run: dotnet build apps/windows/src/NavDeck.App -c Release
+      - name: Tests (incl. the real host in a temp profile)
+        run: dotnet test apps/windows/tests/NavDeck.Core.Tests -c Release
+
+  windows-package:
+    name: Windows package (stage + bundled Python)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      # publish + the pinned embeddable Python and Pillow (hash-checked); no APK (needs the
+      # signing key) and no installer (Inno Setup), docs/install.md
+      - name: Stage a release
+        shell: pwsh
+        run: ./apps/windows/package.ps1 -SkipApk -NoInstaller
+      - name: The staged host runs on the bundled Python
+        shell: pwsh
+        run: ./apps/windows/installer/smoke-host.ps1 -Dir dist/stage/NavDeck -Data "$env:RUNNER_TEMP/navdeck-smoke"
+
+  deck-app:
+    name: Deck app compile + Java tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEXTOOLS: ${{ github.workspace }}/.dextools
+      # Same jar as apps/android/build.sh uses (Maven Central com.google.android:android:4.0.1.2).
+      ANDROID_JAR_URL: https://repo1.maven.org/maven2/com/google/android/android/4.0.1.2/android-4.0.1.2.jar
+      ANDROID_JAR_SHA256: be93b1f39060c03ceefc936027e2e3a06e77b11049bd747dba2699a18db3c8fd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .dextools
+          key: android-jar-${{ env.ANDROID_JAR_SHA256 }}
+      - name: Fetch android.jar (API 15) and verify its checksum
+        run: |
+          mkdir -p "$DEXTOOLS"
+          jar="$DEXTOOLS/android-4.0.1.2.jar"
+          [ -f "$jar" ] || curl -fsSL --retry 3 -o "$jar" "$ANDROID_JAR_URL"
+          echo "$ANDROID_JAR_SHA256  $jar" | sha256sum -c -
+      - name: Compile the app (as build.sh does)
+        run: |
+          javac -source 8 -target 8 -nowarn -encoding UTF-8 \
+              -classpath "$DEXTOOLS/android-4.0.1.2.jar" -d "$RUNNER_TEMP/obj" \
+              apps/android/src/com/navdeck/*.java
+      - name: Java unit tests
+        run: sh apps/android/test/run_host_tests.sh

@@ -1,0 +1,196 @@
+#:schema https://raw.githubusercontent.com/owner/navdeck/main/docs/layout-schema.json
+# NavDeck layout -- see docs/layouts.md. Canonical form, written by `bridge.py fmt`:
+# comments are not kept; put free text in `notes`.
+
+[layout]
+title = { en = "Example", nl = "Voorbeeld" }
+rows = 3
+cols = 5
+key_color = "#1e1f22"
+icon_color = "#c8ccd2"
+notes = "Example layout: every key type, with example entity ids. Copy it under a new name and point the entities at your own Home Assistant (docs/layouts.md)."
+
+[notify]
+entity = "input_text.navdeck_notificatie"
+notes = "Text set on this helper shows as a banner on the deck, with a chime. Only changes are pushed."
+
+[tiles.temp]
+row = 0
+col = 0
+label = "Temp"
+icon = "thermometer"
+icon_color = "#ff9e64"
+entity = "sensor.office_temperature"
+decimals = 1
+suffix = "°C"
+
+[tiles.humidity]
+row = 0
+col = 1
+label = { en = "Humidity", nl = "Vocht" }
+icon = "humidity_percentage"
+icon_color = "#7dcfff"
+entity = "sensor.office_humidity"
+decimals = 0
+suffix = "%"
+
+[tiles.pc_power]
+row = 0
+col = 2
+label = "PC"
+icon = "bolt"
+icon_color = "#f5d061"
+entity = "sensor.pc_power"
+decimals = 0
+suffix = " W"
+
+[tiles.car]
+row = 0
+col = 3
+label = { en = "Car", nl = "Auto" }
+icon = "electric_car"
+icon_color = "#9ece6a"
+entity = "sensor.car_battery"
+decimals = 0
+suffix = "%"
+
+[tiles.weather]
+row = 0
+col = 4
+label = { en = "Weather", nl = "Weer" }
+icon = "partly_cloudy_day"
+icon_color = "#f5d061"
+type = "weather"
+entity = "weather.home"
+
+[pickers.scenes]
+row = 1
+col = 1
+label = { en = "Scenes", nl = "Scènes" }
+icon = "light_mode"
+options = ["scene_work", "scene_gaming", "scene_evening"]
+notes = "Picker: a tap swaps this row for the option keys until one is picked."
+
+[buttons.ac]
+row = 1
+col = 0
+label = { en = "AC", nl = "Airco" }
+icon = "device_thermostat"
+type = "thermostat"
+target = { entity_id = "climate.office" }
+hvac_modes = ["off", "heat", "cool", "heat_cool"]
+notes = "Thermostat key: room temperature, set point and what the AC is doing. A tap opens -/+, the modes, the presets and a fan key."
+
+[buttons.camera_driveway]
+row = 1
+col = 2
+label = { en = "Driveway", nl = "Oprit" }
+icon = "videocam"
+icon_color = "#9ece6a"
+type = "camera"
+camera = "driveway"
+notes = "Tap: the driveway camera in a window for 15 s, no sound (docs/layouts.md \"Camera keys\")."
+
+[buttons.screen_off]
+row = 1
+col = 3
+label = { en = "Screen off", nl = "Scherm uit" }
+icon = "power_settings_new"
+type = "backlight"
+level = 0
+notes = "Controls the deck's own screen, never Home Assistant. The next touch wakes it."
+
+[buttons.voice]
+row = 1
+col = 4
+label = { en = "Voice", nl = "Spraak" }
+icon = "mic"
+icon_color = "#ff5c5c"
+type = "voice"
+cooldown = 1
+notes = "Push-to-talk: tap, speak, and Home Assistant Assist answers out loud."
+
+[buttons.ceiling]
+row = 2
+col = 0
+label = { en = "Ceiling", nl = "Plafond" }
+icon = "lightbulb"
+active_color = "#3a2c10"
+active_icon_color = "#ffc94a"
+type = "service"
+service = "light.toggle"
+target = { entity_id = "light.office_ceiling" }
+hold = { type = "service", service = "light.turn_on", target = { entity_id = "light.office_ceiling" }, data = { brightness_pct = 100 } }
+state_entity = "light.office_ceiling"
+active_when = { state = "on" }
+notes = "Tap: toggle. Hold 0.5 s: full brightness."
+
+[buttons.floor_lamp]
+row = 2
+col = 1
+label = { en = "Floor lamp", nl = "Staanlamp" }
+icon = "floor_lamp"
+active_color = "#3a2c10"
+active_icon_color = "#ffc94a"
+flyout = "hold"
+type = "dimmer"
+target = { entity_id = "light.office_floor_lamp" }
+notes = "Dimmer: a tap switches the lamp, a hold opens the fly-out (brightness, colour temperature, colours)."
+
+[buttons.desk_lamp]
+row = 2
+col = 2
+label = { en = "Desk lamp", nl = "Bureaulamp" }
+icon = "desk"
+active_color = "#3a2c10"
+active_icon_color = "#ffc94a"
+type = "dimmer"
+target = { entity_id = "light.office_desk_lamp" }
+notes = "Dimmer with the fly-out on a tap."
+
+[buttons.all_off]
+row = 2
+col = 4
+label = { en = "All off", nl = "Alles uit" }
+icon = "light_off"
+type = "service"
+service = "light.turn_off"
+target = { entity_id = ["light.office_ceiling", "light.office_floor_lamp", "light.office_desk_lamp"] }
+confirm = true
+notes = "Asks on the deck before it switches everything off."
+
+[buttons.scene_work]
+label = { en = "Work", nl = "Werk" }
+icon = "work"
+icon_color = "#e0b97a"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.office_work" }
+
+[buttons.scene_gaming]
+label = "Gaming"
+icon = "sports_esports"
+icon_color = "#bb9af7"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.office_gaming" }
+
+[buttons.scene_evening]
+label = { en = "Evening", nl = "Avond" }
+icon = "clear_night"
+icon_color = "#7aa2f7"
+type = "service"
+service = "scene.turn_on"
+target = { entity_id = "scene.office_evening" }
+
+[camera.driveway]
+entity = "camera.driveway"
+trigger = "binary_sensor.driveway_person"
+early = "binary_sensor.driveway_motion"
+label = { en = "Driveway", nl = "Oprit" }
+crop = [0, 0.25, 1, 1]
+duration = 15
+sound = ""
+cooldown = 60
+quiet_hours = ""
+notes = "Live clip of the camera, full screen on the deck, when it sees a person (docs/layouts.md \"Cameras\"). early opens the stream on any motion so the picture is there at once."

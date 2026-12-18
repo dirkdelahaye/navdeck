@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NavDeck.App/NavDeck.App.csproj" />
+    <Project Path="src/NavDeck.Core/NavDeck.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NavDeck.Core.Tests/NavDeck.Core.Tests.csproj" />
+  </Folder>
+</Solution>
