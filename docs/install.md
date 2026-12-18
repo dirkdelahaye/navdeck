@@ -208,8 +208,9 @@ URL, which is still in older commits of the git history.
   (shared with people and scripts working by hand). Without git it is
   `%LOCALAPPDATA%\NavDeck\navdeck-device.lock`.
 - The signing key: an Android upgrade (`pm install -r`) only works when the new APK is signed
-  with the same key as the installed one. So the packaging build must use **the same
-  keystore** as the decks' current app. The keystore stays outside the repo.
+  with the same key as the installed one. Released installers carry an APK signed with the
+  release key (see "Releases" below); a local `package.ps1` build uses your own key, so a
+  deck that switches between the two needs its app uninstalled once. No key is in the repo.
 
 ## Choice of installer tool: Inno Setup 6
 
@@ -324,39 +325,50 @@ Jobs:
 The APK is attached too, for people who sideload it by hand; NavDeck itself installs the copy
 inside the installer.
 
-### One-time setup: the signing key as a secret
+### One-time setup: the release key as a secret
 
-The release must be signed with **the same key** as the APK your decks run now, or every deck
-needs an uninstall first. That key is your WSL keystore (`KEYSTORE` in
-`~/.config/navdeck/build.env`, else `~/.config/navdeck/debug.keystore`). It goes to GitHub as
-an encrypted secret, straight from WSL through a pipe: it's never written to a file, never
-printed, and never enters the repo. Run in PowerShell, with `gh` signed in and `<owner>/<repo>`
-the repository that will publish:
+Releases are signed by the workflow only, with the **release key**: a keystore that lives in the
+repository's Actions secrets and nowhere on a maintainer's PC. Cutting a release needs write
+access to the repo and nothing else, so any maintainer can do it.
 
-```powershell
-wsl -d Debian -- sh -c '. ~/.config/navdeck/build.env 2>/dev/null; base64 -w0 "${KEYSTORE:-$HOME/.config/navdeck/debug.keystore}"' | gh secret set NAVDECK_KEYSTORE_B64 --repo <owner>/<repo>
-```
-
-Then pin the certificate (a hash of the *public* certificate, so a variable, not a secret):
+The repository owner creates the key once. Run in PowerShell, with `gh` signed in and
+`<owner>/<repo>` the repository that publishes; it needs a WSL distribution with a JDK
+(`keytool`), here `Debian`. It writes the keystore to your Windows user folder as
+`navdeck-release.keystore` and uploads it:
 
 ```powershell
-wsl -d Debian -- sh -c '. ~/.config/navdeck/build.env 2>/dev/null; keytool -list -v -keystore "${KEYSTORE:-$HOME/.config/navdeck/debug.keystore}" -storepass android | grep SHA256:'
+wsl -d Debian -u root --exec sh -c 'K=/mnt/c/Users/<you>/navdeck-release.keystore; test -f $K || keytool -genkeypair -keystore $K -storetype PKCS12 -storepass android -keypass android -alias navdeck -keyalg RSA -keysize 4096 -validity 10000 -dname CN=NavDeck 1>&2; base64 -w0 $K' | gh secret set NAVDECK_KEYSTORE_B64 --repo <owner>/<repo>
 ```
+
+Then pin its certificate (a hash of the *public* certificate, so a variable, not a secret):
 
 ```powershell
-gh variable set NAVDECK_APK_CERT_SHA256 --repo <owner>/<repo> --body "<the SHA256 from above, colons are fine>"
+wsl -d Debian -u root --exec sh -c 'keytool -list -v -keystore /mnt/c/Users/<you>/navdeck-release.keystore -storepass android | grep -m1 SHA256: | sed s/.*SHA256://' | gh variable set NAVDECK_APK_CERT_SHA256 --repo <owner>/<repo>
 ```
 
-- The key is a debug key with the password `android`, which is build.sh's default, so no
-  password secret is needed. For a key with a real password, also set `NAVDECK_KEYSTORE_PASS`
-  (and `NAVDECK_KEY_PASS`, `NAVDECK_KEY_ALIAS` if they differ); build.sh hands passwords to
-  `apksigner` through the environment (`env:`), never on its command line.
+(`--exec` and no double quotes inside: PowerShell would otherwise mangle the quoting.)
+
+Then move `navdeck-release.keystore` from your user folder into a password manager or another
+safe place outside GitHub, and delete it from the PC. A secret can't be read back: if the repo
+loses the secret, that backup is the only way to keep updating installed decks.
+
+- **Never replace the release key** once a release is out: Android only updates an app signed
+  with the same key (`pm install -r`), so a new key means every user uninstalls the deck app
+  first. The `NAVDECK_APK_CERT_SHA256` check stops a release signed with any other key.
+- **Developers don't need the release key.** `apps/android/build.sh` signs local builds with
+  your own debug key (`~/.config/navdeck/debug.keystore` in WSL). A test deck that runs your
+  build and later a release needs its app uninstalled once in between, which is normal for
+  Android development.
+- The key uses build.sh's default password `android`, so no password secret is needed. For a
+  key with a real password, also set `NAVDECK_KEYSTORE_PASS` (and `NAVDECK_KEY_PASS`,
+  `NAVDECK_KEY_ALIAS` if they differ); build.sh hands passwords to `apksigner` through the
+  environment (`env:`), never on its command line.
 - GitHub masks secrets in logs, the workflow never echoes them, and it doesn't run on pull
   requests, so a fork's PR can't reach them. Anyone with write access to the repo's workflows
   can, so keep that list short. Optional hardening: move the secret into an environment
   limited to `v*` tags (then dry runs sign with the throwaway key).
-- A fresh public copy of the repo needs the same two commands with its own `<owner>/<repo>`.
-- Keep a backup of the keystore somewhere safe outside GitHub: a secret can't be read back.
+- If the repository moves (to an organization, say), set the same secret and variable there
+  from the backup.
 
 ### Cutting a release
 

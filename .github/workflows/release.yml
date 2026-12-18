@@ -88,8 +88,8 @@ jobs:
           printf '%s  %s\n%s  %s\n' "$ANDROID_JAR_SHA256" "$DEXTOOLS/android-4.0.1.2.jar" \
                                      "$R8_JAR_SHA256" "$DEXTOOLS/r8.jar" | sha256sum -c -
 
-      # The signing key: NAVDECK_KEYSTORE_B64 (the keystore file, base64). It must be the key
-      # the decks' app is already signed with, or `pm install -r` refuses the update.
+      # The release key: NAVDECK_KEYSTORE_B64 (the keystore file, base64). Every release must use
+      # the same key, or `pm install -r` refuses the update (docs/install.md, Releases).
       # A dry run without the secret signs with a throwaway key (fine to test the pipeline,
       # never published).
       - name: Signing key
