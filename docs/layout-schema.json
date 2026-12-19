@@ -339,7 +339,8 @@
               "backlight",
               "dimmer",
               "thermostat",
-              "camera"
+              "camera",
+              "pc"
             ]
           },
           "domain": {
@@ -391,6 +392,44 @@
           "confirm": {
             "type": "boolean"
           },
+          "action": {
+            "enum": [
+              "open",
+              "run",
+              "keys",
+              "volume_up",
+              "volume_down",
+              "volume_mute",
+              "mic_mute",
+              "play_pause",
+              "next_track",
+              "previous_track"
+            ],
+            "description": "type = \"pc\": what to do on this PC"
+          },
+          "open": {
+            "type": "string",
+            "description": "a program, shortcut, file, folder, URL or app link, like \"discord://\""
+          },
+          "run": {
+            "type": "string",
+            "description": "a program to start, like \"C:/Tools/app.exe\""
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keys": {
+            "type": "string",
+            "description": "a key combination, like \"ctrl+shift+m\""
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
           "throttle": {
             "type": "number",
             "minimum": 0.1,
@@ -428,7 +467,8 @@
                   "service",
                   "webhook",
                   "voice",
-                  "backlight"
+                  "backlight",
+                  "pc"
                 ]
               },
               "domain": {
@@ -472,6 +512,44 @@
               },
               "toggle": {
                 "type": "boolean"
+              },
+              "action": {
+                "enum": [
+                  "open",
+                  "run",
+                  "keys",
+                  "volume_up",
+                  "volume_down",
+                  "volume_mute",
+                  "mic_mute",
+                  "play_pause",
+                  "next_track",
+                  "previous_track"
+                ],
+                "description": "type = \"pc\": what to do on this PC"
+              },
+              "open": {
+                "type": "string",
+                "description": "a program, shortcut, file, folder, URL or app link, like \"discord://\""
+              },
+              "run": {
+                "type": "string",
+                "description": "a program to start, like \"C:/Tools/app.exe\""
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "keys": {
+                "type": "string",
+                "description": "a key combination, like \"ctrl+shift+m\""
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50
               },
               "timeout": {
                 "type": "number",
@@ -604,6 +682,23 @@
                     "entity"
                   ]
                 }
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "pc"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "required": [
+                "action"
               ]
             }
           }

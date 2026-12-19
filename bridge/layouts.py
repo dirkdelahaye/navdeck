@@ -61,11 +61,14 @@ BUTTON_HA_KEYS = ("type", "domain", "service", "target", "data", "webhook_id", "
                   "hold",  # the action of a long press (~0.5 s): a table like the tap's
                   "cooldown", "state_entity", "active_when",
                   # type = "camera": which camera, and its window (camera.py KEY_KEYS)
-                  "camera", "entity", "crop", "window", "duration")
+                  "camera", "entity", "crop", "window", "duration",
+                  # type = "pc": an action on this PC (pcaction.py KEYS)
+                  "action", "open", "run", "args", "keys", "steps")
 # A hold action: the tap action's keys, one level down. Not "dimmer": a fly-out is local.
 HOLD_KEYS = ("type", "domain", "service", "target", "data", "webhook_id", "include_event",
-             "level", "toggle", "timeout", "confirm")
-HOLD_TYPES = ("service", "webhook", "voice", "backlight")
+             "level", "toggle", "action", "open", "run", "args", "keys", "steps", "timeout",
+             "confirm")
+HOLD_TYPES = ("service", "webhook", "voice", "backlight", "pc")
 FLYOUTS = ("tap", "hold")  # dimmers: which gesture opens the fader (the other one toggles)
 PICKER_KEYS = ("row", "col", "label", "icon", "color", "icon_color", "options")
 GROUPS = ("tiles", "pickers", "buttons")
@@ -737,7 +740,8 @@ def format_layout(lay: Layout) -> str:
 # JSON Schema (docs/layout-schema.json)
 # --------------------------------------------------------------------------------------------
 
-BUTTON_TYPES = ("service", "webhook", "voice", "backlight", "dimmer", "thermostat", "camera")
+BUTTON_TYPES = ("service", "webhook", "voice", "backlight", "dimmer", "thermostat", "camera",
+                "pc")
 
 
 def json_schema() -> dict[str, Any]:
@@ -746,6 +750,7 @@ def json_schema() -> dict[str, Any]:
     repo against it). Stricter than the parser on one point: unknown keys, which the parser
     keeps with a warning, are refused (they do nothing)."""
     import camera as CAM
+    import pcaction as PC
 
     def ref(name: str) -> dict[str, str]:
         return {"$ref": f"#/$defs/{name}"}
@@ -771,6 +776,16 @@ def json_schema() -> dict[str, Any]:
         "webhook_id": {"type": "string"}, "include_event": {"type": "boolean"},
         "level": {"type": "integer", "minimum": 0, "maximum": 100},
         "toggle": {"type": "boolean"}, "timeout": secs, "confirm": {"type": "boolean"},
+        "action": {"enum": list(PC.ACTIONS), "description": "type = \"pc\": what to do on "
+                   "this PC"},
+        "open": {"type": "string", "description": "a program, shortcut, file, folder, URL "
+                 "or app link, like \"discord://\""},
+        "run": {"type": "string", "description": "a program to start, like "
+                "\"C:/Tools/app.exe\""},
+        "args": {"type": "array", "items": {"type": "string"}},
+        "keys": {"type": "string", "description": "a key combination, like "
+                 "\"ctrl+shift+m\""},
+        "steps": {"type": "integer", "minimum": 1, "maximum": PC.MAX_STEPS},
     }
     hold = {"type": "object", "additionalProperties": False, "required": ["type"],
             "properties": {**{k: action[k] for k in HOLD_KEYS},
@@ -803,7 +818,10 @@ def json_schema() -> dict[str, Any]:
                         {"if": {"properties": {"type": {"const": "camera"}},
                                 "required": ["type"]},
                          "then": {"oneOf": [{"required": ["camera"]},
-                                            {"required": ["entity"]}]}}]}
+                                            {"required": ["entity"]}]}},
+                        {"if": {"properties": {"type": {"const": "pc"}},
+                                "required": ["type"]},
+                         "then": {"required": ["action"]}}]}
     tile_props: dict[str, Any] = {k: look[k] for k in LOOK_KEYS}
     tile_props.update({
         "notes": look["notes"],

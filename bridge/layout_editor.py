@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 import bridge as B
+import pcaction as PC
 import climate as CL
 import dimmer as DM
 import layouts as L
@@ -387,10 +388,13 @@ LOOK = [("label", "text"), ("icon", "icon"), ("color", "color"), ("icon_color", 
 FIELDS: dict[str, list[tuple[str, str]]] = {
     "buttons": LOOK + [("style", "choice:key|step_up|step_down"), ("active_color", "color"),
                        ("active_icon_color", "color"),
-                       ("type", "choice:service|webhook|voice|backlight|dimmer|thermostat"),
+                       ("type", "choice:service|webhook|voice|backlight|dimmer|thermostat|pc"),
                        ("service", "str"),
                        ("target", "inline"), ("data", "inline"), ("webhook_id", "str"),
                        ("level", "int"), ("toggle", "inline"),
+                       # type = "pc": an action on this PC (pcaction.py)
+                       ("action", "choice:" + "|".join(PC.ACTIONS)), ("open", "str"),
+                       ("run", "str"), ("args", "inline"), ("keys", "str"), ("steps", "int"),
                        ("confirm", "bool"),
                        # a long press: { type = "service", service = "...", confirm = true }
                        ("hold", "inline"),
@@ -520,6 +524,8 @@ def call_preview(action: B.Action, ev: B.Event) -> dict[str, Any]:
         return {"kind": "backlight", "level": action.level, "toggle": action.toggle}
     if action.kind == "camera":
         return {"kind": "camera", "camera": action.data.get("camera") or action.data.get("entity")}
+    if action.kind == "pc" and action.pc is not None:
+        return {"kind": "pc", "action": action.pc.action, "what": action.pc.describe()}
     req = B.build_request(PREVIEW_URL, "preview", action, ev)
     f = B._req_fields(req)
     out: dict[str, Any] = {"kind": action.kind, "method": f["method"], "path": f["path"],
@@ -545,6 +551,8 @@ def describe_call(p: Mapping[str, Any], tr: Callable[..., str]) -> str:
         return tr("ed_would_backlight", what=what)
     if p["kind"] == "camera":
         return tr("ed_would_camera", camera=p.get("camera") or "")
+    if p["kind"] == "pc":
+        return tr("ed_would_pc", what=p.get("what") or "")
     if p["kind"] == "service":
         parts = [f"{p['domain']}.{p['service']}"]
         if p["target"]:
@@ -559,7 +567,8 @@ def describe_call(p: Mapping[str, Any], tr: Callable[..., str]) -> str:
 class PressResult:
     button: str
     event: str
-    outcome: str  # "preview" | "sent" | "voice" | "backlight" | "cooldown" | "none" | "error"
+    outcome: str  # "preview" | "sent" | "voice" | "backlight" | "pc" | "cooldown" | "none" |
+    #               "error"
     #          | "unconfirmed" (an action with confirm, pressed without the deck's yes)
     call: dict[str, Any] | None = None
     status: int | None = None  # HTTP status of a live call
@@ -935,6 +944,8 @@ class Demo:
             return PressResult(button, event, "backlight", preview)
         if action.kind == "camera":  # the deck's camera window: never an HA call
             return PressResult(button, event, "camera", preview)
+        if action.kind == "pc":  # this PC: the demo only says it (a real deck press does it)
+            return PressResult(button, event, "pc", preview)
         if not self.live:
             simulate(self.states, action, bm)
             return PressResult(button, event, "preview", preview)

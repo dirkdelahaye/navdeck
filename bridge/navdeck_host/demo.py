@@ -113,7 +113,7 @@ class DemoSession:
                                 res.call, res.status)
         if res.outcome == "preview" and call:
             self.say(tr("ed_would_call", button=res.button, call=E.describe_call(call, tr)))
-        elif res.outcome in ("voice", "backlight") and call:
+        elif res.outcome in ("voice", "backlight", "pc") and call:
             self.say(f"{res.button}: {E.describe_call(call, tr)}")
         elif res.outcome == "sent" and call:
             self.say(tr("ed_called", button=res.button, call=E.describe_call(call, tr),

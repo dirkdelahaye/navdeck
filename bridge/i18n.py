@@ -230,6 +230,7 @@ TEXT: dict[str, dict[str, str]] = {
         "ed_unconfirmed": "{button}: refused, not confirmed",
         "ed_would_backlight": "would set the deck's screen: {what} (on the deck only, not HA)",
         "ed_would_camera": "would open the camera window on the deck: {camera} (not HA)",
+        "ed_would_pc": "would do on this PC: {what} (only from the deck, not in the demo)",
         "ed_bl_toggle": "toggle off/on (off = {level})",
         "ed_bl_level": "brightness {level}",
         "ed_bl_wake": "wake",
@@ -973,6 +974,7 @@ TEXT: dict[str, dict[str, str]] = {
         "ed_would_backlight": "zou het scherm van de deck instellen: {what} (alleen op de deck, "
                               "niet HA)",
         "ed_would_camera": "zou het cameravenster op de deck openen: {camera} (niet HA)",
+        "ed_would_pc": "zou op deze pc doen: {what} (alleen vanaf de deck, niet in de demo)",
         "ed_bl_toggle": "uit/aan wisselen (uit = {level})",
         "ed_bl_level": "helderheid {level}",
         "ed_bl_wake": "wekken",
