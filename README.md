@@ -66,6 +66,10 @@ says what to look at.
   with their units, the weather.
 - **Dimmers** with a slide-out fader, **thermostats** with a pop-over, **pickers** that swap a
   row for a set of choices, and a confirmation for keys you don't want to hit by accident.
+- **PC keys** for the PC the deck is plugged into, like a Stream Deck: start Discord or any
+  program, press a hotkey, volume up and down, mute the speakers or the microphone (lit while
+  muted), the media keys ([docs/layouts.md](docs/layouts.md#pc-keys-type--pc)). One switch
+  in the app's Settings turns them all off.
 - **A camera pop-up** when someone is at the door, **push-to-talk** through Home Assistant
   Assist, notification banners with a chime, and a screen that dims when nobody uses it.
 - The deck only needs the USB cable to the PC: no Wi-Fi and no Google account on the device.

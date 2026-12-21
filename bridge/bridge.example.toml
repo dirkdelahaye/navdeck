@@ -14,6 +14,9 @@ backoff_max = 10
 max_queue_age = 10          # drop presses that waited longer than this for HA
 default_cooldown = 0.4      # per button+event, for buttons without their own cooldown
 status_file = "status.json" # health file for the tray app; "" = off
+pc_keys = true              # type = "pc" keys may act on this PC (start programs, keys, volume);
+                            # false = they do nothing, whatever a layout says. The Windows app's
+                            # Settings > General > PC keys can turn them off too, not back on.
 language = "en"             # default layout language; per deck below, or in decks.json
 layouts_dir = "../deck/layouts"   # the layout library (relative to this file)
 decks_file = "decks.json"   # deploy state, machine-written

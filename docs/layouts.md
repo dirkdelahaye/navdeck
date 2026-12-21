@@ -143,6 +143,81 @@ presses a key; on a dimmed one you can still read, it presses the key too. A scr
 in the layout's text; the demo deck only says what it would do. Idle dimming and the night schedule are not layout settings: they
 are per PC, in the tray app's Settings ("Deck screen").
 
+### PC keys (`type = "pc"`)
+
+*Implemented* 2026-12-19. A key can act on **the PC the deck is plugged into** instead of Home
+Assistant, like a Stream Deck: start a program, press a hotkey, change the volume, mute the
+microphone. It never calls HA; the bridge does it on the PC (`bridge/pcaction.py`). The
+example layout [`deck/layouts/pc-keys.toml`](../deck/layouts/pc-keys.toml) has one of each.
+
+```toml
+[buttons.discord]
+label = "Discord"
+icon = "forum"
+type = "pc"
+action = "open"
+open = "discord://"          # starts Discord, or brings it to the front
+
+[buttons.mic]
+label = "Mic"
+icon = "mic_off"
+active_color = "#4a1616"     # lit while the microphone is muted
+active_icon_color = "#ff5c5c"
+type = "pc"
+action = "mic_mute"
+
+[buttons.vol_up]
+label = "Vol +"
+icon = "volume_up"
+type = "pc"
+action = "volume_up"
+steps = 2                    # 2 presses of the volume key: 4% (default 1)
+hold = { type = "pc", action = "volume_mute" }
+```
+
+| `action` | what a press does | its own keys |
+|---|---|---|
+| `open` | opens a program, a shortcut (`.lnk`), a file, a folder, a web address or an app link (`discord://`, `steam://`, `ms-settings:sound`), as a double-click or Win+R would | `open` |
+| `run` | starts a program with arguments, without a shell | `run`, `args = ["--flag"]` |
+| `keys` | presses a key combination, for an app's own hotkeys | `keys = "ctrl+shift+m"` |
+| `volume_up`, `volume_down` | the volume keys (Windows shows its volume pop-up), 2% a step | `steps` (1..50) |
+| `volume_mute` | mutes or unmutes the speakers; **lit while muted** | |
+| `mic_mute` | mutes or unmutes the default microphone; **lit while muted** | |
+| `play_pause`, `next_track`, `previous_track` | the media keys | |
+
+- **Paths** may use `%LOCALAPPDATA%`-style variables and `~`. Forward slashes work.
+  Discord, for example: `open = "discord://"`, or
+  `run = "%LOCALAPPDATA%/Discord/Update.exe"` with `args = ["--processStart", "Discord.exe"]`.
+- **Lit keys:** `volume_mute` and `mic_mute` keys (as the tap) follow the PC: the bridge looks at
+  the mute state about once a second, so a mute from Windows or a headset button shows too.
+  A `state_entity` on the key replaces that with an HA entity, as on any key.
+- **Mic mute** mutes the Windows default recording device, so every app hears silence (Discord
+  too, though its own mute icon stays off). To use Discord's own mute instead, set a keybind for
+  it in Discord (*Settings > Keybinds*, "Toggle Mute") and put that on a `keys` key, for
+  example `keys = "ctrl+shift+f13"`: F13..F24 are on no keyboard, so they never clash.
+- **Key names** for `keys`: `ctrl`, `shift`, `alt`, `win`, then one of `a`..`z`, `0`..`9`,
+  `f1`..`f24`, `space`, `enter`, `tab`, `esc`, `backspace`, `delete`, `insert`, `home`, `end`,
+  `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `printscreen`, `numpad0`..`numpad9`, ...
+  Windows doesn't let a program press keys in a window that runs as administrator.
+- **Which PC:** the one running NavDeck with this deck on its USB cable. To control another PC,
+  plug the deck into that one (and install NavDeck there).
+- **Switching them off:** the PC's owner decides, not the layout. In the Windows app,
+  *Settings > General > PC keys* (on by default) turns every PC key off at once, live: a press
+  then does nothing (the bridge logs "PC key ignored"), mute keys go unlit, and the PC's audio
+  isn't read. Without the app, `pc_keys = false` under `[bridge]` in `bridge.toml` does the
+  same; the app's switch can't turn it back on. A layout has no say in either: `[bridge]` is
+  host-only, so a layout that asks for PC keys just gets dead keys on such a PC.
+- **Safety:** the deck only sends the key's id; what it does is in the layout file on the PC,
+  so a deck can't make the PC run anything else. Only put layouts from people you trust on a
+  deck with PC keys, or switch PC keys off.
+- `confirm`, `hold` and `cooldown` work as on any key (`hold` can be a `pc` action too). The
+  demo deck only says what a PC key would do (or that PC keys are off), in both modes;
+  `--dry-run` logs it.
+- Keys, volume and mutes need Windows; `open` and `run` work on any PC. No deck app update is
+  needed: a PC key is a plain key to the deck. The new icons (`forum`, `mic_off`,
+  `volume_down`, `volume_off`, `headset_mic`, `play_pause`, `skip_next`, `skip_previous`,
+  `keyboard`, `rocket_launch`, `open_in_new`) come with the next deck app.
+
 ### Tap and hold (`hold`, `confirm`)
 
 *Implemented* 2026-11-30. Like Home Assistant's `tap_action` / `hold_action`, with an
@@ -170,7 +245,7 @@ flyout = "hold"                  # hold opens the fader; a tap switches the ligh
 
 - **`hold`**: a table with the tap action's keys (`type`, `service`/`domain`, `target`,
   `data`, `webhook_id`, `include_event`, `level`, `toggle`, `timeout`) plus `confirm`.
-  `type` is `service`, `webhook`, `voice` or `backlight` (not `dimmer`: a fader opens from its
+  `type` is `service`, `webhook`, `voice`, `backlight` or `pc` (not `dimmer`: a fader opens from its
   own key, see `flyout`). Written inline (one line) by `fmt` and the editor, keys in that order.
 - **`confirm = true`** (on the button: the tap; inside `hold`: the hold) asks on the deck
   first. Not on a tap that stays on the deck (a picker, a dimmer whose tap opens its fader).

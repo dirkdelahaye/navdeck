@@ -65,3 +65,8 @@ also work, because tinting multiplies the colours, so leave `icon_color` white f
 
 Camera key (`type = "camera"`, docs/layouts.md "Cameras"): `videocam`, Material Symbols Rounded,
 filled, downloaded on 2026-12-01 the same way (rasterised with `rsvg-convert` in WSL).
+
+PC keys (`type = "pc"`, docs/layouts.md "PC keys"): `mic_off`, `volume_down`, `volume_off`,
+`headset_mic`, `play_pause`, `skip_next`, `skip_previous`, `keyboard`, `rocket_launch`, `forum`,
+`open_in_new`, Material Symbols Rounded, filled, downloaded on 2026-12-19 the same way (rasterised
+with `rsvg-convert` from `librsvg2-bin`, via the exact `build_icons.sh` commands, only for these new SVGs).

@@ -43,6 +43,10 @@ class Settings:
     # the deck vibrates briefly on every press, where it has a vibrator (the bridge reads
     # this key from this file too and sends it in the deck's "settings")
     haptics: bool = True
+    # PC keys (type = "pc", bridge/pcaction.py): a deck key may start programs, press keys and
+    # change the volume on this PC. Off = every such key does nothing, whatever the layout
+    # says. The bridge reads this key from this file too and applies it live.
+    pc_keys: bool = True
     # "en" | "nl": the Windows app's own text AND the deck's (its UI text and the layout labels).
     # The bridge reads this key from this file too (--deck-settings) and, when present, it wins
     # over the per-deck language in bridge.toml / decks.json (docs/layouts.md "Language").
@@ -81,6 +85,7 @@ class Settings:
         s.notify_sound = s.notify_sound.strip() if isinstance(s.notify_sound, str) else ""
         s.click_sound = s.click_sound.strip() if isinstance(s.click_sound, str) else ""
         s.haptics = s.haptics if isinstance(s.haptics, bool) else True
+        s.pc_keys = s.pc_keys if isinstance(s.pc_keys, bool) else True
         s.language = i18n.normalize(s.language, default="") if isinstance(s.language, str) else ""
         bl = BL.settings_from(asdict(s))  # the same clamping the bridge applies
         s.backlight_idle, s.backlight_idle_min = bl.idle, bl.idle_min

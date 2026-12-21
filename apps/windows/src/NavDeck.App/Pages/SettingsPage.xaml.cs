@@ -247,6 +247,12 @@ public sealed partial class SettingsPage : Page
         };
         Card(Strings.Tr("app_set_off_at_shutdown"), Strings.Tr("app_set_off_at_shutdown_d"), off);
 
+        // PC keys (type = "pc"): the owner's say, whatever a layout asks for
+        var pcKeys = new ToggleSwitch { IsOn = Get("pc_keys", true), OnContent = "", OffContent = "", MinWidth = 0 };
+        pcKeys.Toggled += async (_, _) => await Put(new { pc_keys = pcKeys.IsOn }, bar);
+        pcKeys.IsEnabled = _state.Api is not null;
+        Card(Strings.Tr("app_set_pc_keys"), Strings.Tr("app_set_pc_keys_d"), pcKeys);
+
         UpdateCard(prefs);
 
         var setup = new Button { Content = Strings.Tr("ob_set_setup_go") };

@@ -11,3 +11,4 @@ Thumbs.db
 # Your own layouts (deck/layouts is the dev checkout's library): only the example is shared
 /deck/layouts/*.toml
 !/deck/layouts/example.toml
+!/deck/layouts/pc-keys.toml

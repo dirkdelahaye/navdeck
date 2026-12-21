@@ -1,0 +1,88 @@
+#:schema https://raw.githubusercontent.com/owner/navdeck/main/docs/layout-schema.json
+# NavDeck layout -- see docs/layouts.md. Canonical form, written by `bridge.py fmt`:
+# comments are not kept; put free text in `notes`.
+
+[layout]
+title = { en = "PC keys", nl = "PC-toetsen" }
+rows = 2
+cols = 4
+key_color = "#1e1f22"
+icon_color = "#c8ccd2"
+notes = "PC keys: these act on the PC the deck is plugged into, not on Home Assistant (docs/layouts.md \"PC keys\")."
+
+[buttons.discord]
+row = 0
+col = 0
+label = "Discord"
+icon = "forum"
+icon_color = "#7289da"
+type = "pc"
+action = "open"
+open = "discord://"
+notes = "Starts Discord, or brings it to the front."
+
+[buttons.mic]
+row = 0
+col = 1
+label = { en = "Mic", nl = "Micro" }
+icon = "mic_off"
+active_color = "#4a1616"
+active_icon_color = "#ff5c5c"
+type = "pc"
+action = "mic_mute"
+notes = "Mutes the default microphone in Windows (every app, Discord too). Lit red while muted."
+
+[buttons.vol_down]
+row = 0
+col = 2
+label = "Vol -"
+icon = "volume_down"
+type = "pc"
+action = "volume_down"
+steps = 2
+
+[buttons.vol_up]
+row = 0
+col = 3
+label = "Vol +"
+icon = "volume_up"
+type = "pc"
+hold = { type = "pc", action = "volume_mute" }
+action = "volume_up"
+steps = 2
+notes = "Tap: 4% louder. Hold: mute the speakers."
+
+[buttons.speakers]
+row = 1
+col = 0
+label = { en = "Mute", nl = "Stil" }
+icon = "volume_off"
+active_color = "#4a1616"
+active_icon_color = "#ff5c5c"
+type = "pc"
+action = "volume_mute"
+notes = "Mutes the speakers. Lit red while muted."
+
+[buttons.prev]
+row = 1
+col = 1
+label = { en = "Previous", nl = "Vorige" }
+icon = "skip_previous"
+type = "pc"
+action = "previous_track"
+
+[buttons.play]
+row = 1
+col = 2
+label = "Play"
+icon = "play_pause"
+type = "pc"
+action = "play_pause"
+
+[buttons.next]
+row = 1
+col = 3
+label = { en = "Next", nl = "Volgende" }
+icon = "skip_next"
+type = "pc"
+action = "next_track"

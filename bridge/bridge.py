@@ -50,6 +50,7 @@ import backlight as BL  # noqa: E402  (bridge/backlight.py)
 import dimmer as DM  # noqa: E402  (bridge/dimmer.py)
 import climate as CL  # noqa: E402  (bridge/climate.py)
 import camera as CAM  # noqa: E402  (bridge/camera.py: the camera overlay)
+import pcaction as PC  # noqa: E402  (bridge/pcaction.py: type = "pc", keys for this PC)
 import layouts as L  # noqa: E402  (bridge/layouts.py)
 import i18n  # noqa: E402  (bridge/i18n.py)
 from wsclient import HAAuthInvalid, WebSocket, WSError, ha_authenticate, ws_url  # noqa: E402
@@ -342,6 +343,13 @@ def sound_settings_from(raw: Any) -> dict[str, str]:
     return {k: (raw[k].strip() if isinstance(raw.get(k), str) else "") for k in SOUND_KEYS}
 
 
+def pc_keys_from(raw: Any) -> bool:
+    """The Windows app's ``pc_keys`` switch from its settings dict; default on. Anything but
+    ``false`` counts as on here: bridge.toml's own ``pc_keys`` is still checked as well."""
+    v = raw.get("pc_keys") if isinstance(raw, dict) else None
+    return v if isinstance(v, bool) else True
+
+
 def haptics_from(raw: Any) -> bool:
     """The Windows app's ``haptics`` (the deck vibrates on a press) from its settings dict;
     default on: missing or not a bool = True (docs/protocol.md)."""
@@ -392,7 +400,7 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "service" | "webhook" | "voice" | "backlight" | "camera"
+    kind: str  # "service" | "webhook" | "voice" | "backlight" | "camera" | "pc"
     domain: str = ""
     service: str = ""
     data: Mapping[str, Any] = field(default_factory=dict)
@@ -402,8 +410,11 @@ class Action:
     timeout: float = 0.0  # 0 = homeassistant.timeout
     level: int | None = None  # backlight: 0..100 (None = wake / toggle to 0)
     toggle: bool = False  # backlight: off <-> on
+    pc: PC.PcAction | None = None  # type = "pc": what to do on this PC (pcaction.py)
 
     def describe(self) -> str:
+        if self.kind == "pc" and self.pc is not None:
+            return self.pc.describe()
         if self.kind == "voice":
             return "voice (push-to-talk)"
         if self.kind == "camera":
@@ -498,6 +509,9 @@ class Config:
     voice_mic_gain: int = 48  # codec "TT Mic Gain" (0..64, the GO 5000's) set over adb; -1 = leave
     # device capabilities ([devices.<name>], docs/adding-a-device.md)
     dismiss_overlays: bool = False  # press back on the TomTom's nameless USB overlay (ForegroundGuard)
+    # type = "pc" keys may act on this PC ([bridge] pc_keys; the app's setting can only turn
+    # them off further, never on). A layout can't set this: [bridge] is host-only.
+    pc_keys: bool = True
     path: Path | None = None
     # deck + layout (layout mode, see docs/layouts.md); empty for a legacy actions.toml
     device: str = ""
@@ -573,8 +587,13 @@ def _parse_action(tbl: Mapping[str, Any], where: str) -> Action:
         except CAM.CameraConfigError as e:
             raise ConfigError(str(e)) from None
         return Action("camera", data={k: tbl[k] for k in CAM.KEY_KEYS if k in tbl})
+    if kind == "pc":  # this PC: open/run a program, a hotkey, volume, mutes (pcaction.py)
+        try:
+            return Action("pc", pc=PC.parse(tbl, where))
+        except PC.PcConfigError as e:
+            raise ConfigError(str(e)) from None
     raise ConfigError(f"{where}: type must be 'service', 'webhook', 'voice', 'backlight', "
-                      f"'dimmer', 'thermostat' or 'camera' (got {kind!r})")
+                      f"'dimmer', 'thermostat', 'camera' or 'pc' (got {kind!r})")
 
 
 def _dimmer_entity(tbl: Mapping[str, Any], where: str) -> str:
@@ -782,6 +801,10 @@ def parse_config(raw: Mapping[str, Any], path: Path | None = None) -> Config:
     cfg.max_queue_age = _num(b, "max_queue_age", cfg.max_queue_age, where="bridge")
     cfg.default_cooldown = _num(b, "default_cooldown", 0.0, where="bridge")
     cfg.status_file = str(b.get("status_file", cfg.status_file))
+    pck = b.get("pc_keys", True)
+    if not isinstance(pck, bool):
+        raise ConfigError("bridge.pc_keys must be true or false")
+    cfg.pc_keys = pck
 
     cfg.ha_url = str(ha.get("url", "")).rstrip("/")
     if cfg.ha_url and urllib.parse.urlsplit(cfg.ha_url).scheme not in ("http", "https"):
@@ -1469,6 +1492,7 @@ class Dispatcher:
         self.voice: Callable[[], Any] | None = None  # push-to-talk trigger (type = "voice")
         self.backlight: Callable[[Action], Any] | None = None  # type = "backlight" (the deck)
         self.camera: Callable[[Event, Action], Any] | None = None  # type = "camera" (the deck)
+        self.pc: Callable[[Event, Action], Any] | None = None  # type = "pc" (this PC)
         self.mapper = mapper
         self.client = client
         self.max_queue_age = max_queue_age
@@ -1500,6 +1524,12 @@ class Dispatcher:
                       button=ev.button)
             else:
                 self.camera(ev, action)  # the camera window on the deck; nothing for HA
+            return
+        if action is not None and action.kind == "pc":
+            if self.pc is None:
+                logev(logging.WARNING, "PC key pressed, but PC keys are off", button=ev.button)
+            else:
+                self.pc(ev, action)  # this PC's own worker (pcaction.py); nothing for HA
             return
         if action is not None:
             self.q.put((time.monotonic(), ev, action))
@@ -1765,6 +1795,18 @@ def watched_entities(cfg: Config) -> list[str]:
         for e in cam.entities():
             seen.setdefault(e)
     return list(seen)
+
+
+def pc_mute_buttons(cfg: Config) -> dict[str, str]:
+    """PC keys lit from this PC's own state: ``{button: "mic" | "speakers"}`` for the
+    ``volume_mute`` / ``mic_mute`` keys (tap action) without a ``state_entity`` of their own."""
+    out = {}
+    for bid, bm in cfg.buttons.items():
+        a = bm.actions.get("press")
+        if (bm.feedback is None and a is not None and a.kind == "pc" and a.pc is not None
+                and a.pc.action in PC.STATEFUL):
+            out[bid] = PC.STATEFUL[a.pc.action]
+    return out
 
 
 def compute_view(cfg: Config, states: Mapping[str, Mapping[str, Any] | None],
@@ -3150,6 +3192,7 @@ class Bridge:
         self.dimmers: DM.DimmerControl | None = None  # the deck's dimmer fly-outs -> HA
         self.climates: CL.ClimateControl | None = None  # the deck's thermostat fly-outs -> HA
         self.cameras: CAM.CameraControl | None = None  # camera overlays (camera.py)
+        self.pc: PC.PcControl | None = None  # type = "pc" keys (pcaction.py)
         self._camera_port: int | None = None  # host port of the deck's camera port (adb)
         # what the deck is doing, for the host's quiet-moment check before it updates the
         # deck's app (status.json devices.<name>.activity, ``activity()``): wall-clock times
@@ -3170,6 +3213,12 @@ class Bridge:
         """Set what the deck should show (thread-safe) and push any changes."""
         with self._view_lock:
             self._view = dict(view)
+        self.flush()
+
+    def change_view(self, fn: Callable[[View], View]) -> None:
+        """Change part of the view (``fn`` gets a copy and returns the new one), then push."""
+        with self._view_lock:
+            self._view = fn(dict(self._view))
         self.flush()
 
     def flush(self, full: bool = False) -> int:
@@ -4019,6 +4068,9 @@ class DeckSettingsWatcher:
             session = getattr(b, "session", None)
             if session is not None:
                 session.set_language_override(lang)
+            pc = getattr(b, "pc", None)
+            if pc is not None:
+                pc.set_app_on(pc_keys_from(raw))  # the owner's switch, live
             set_haptics = getattr(b, "set_haptics", None)
             if set_haptics is not None:
                 set_haptics(haptics_from(raw))  # before the push below, which carries it
@@ -4334,6 +4386,11 @@ def run_main(argv: list[str]) -> int:
                         reload_check=s.refresh, session=s)
         disp.backlight = bridge.backlight_command
         disp.camera = bridge.camera_key
+        pc = PC.PcControl(lambda s=s: pc_mute_buttons(s.current_cfg()), dry_run=args.dry_run,
+                          allowed=lambda s=s: s.current_cfg().pc_keys)
+        pc.on_change = lambda pc=pc, bridge=bridge: bridge.change_view(pc.overlay)
+        disp.pc = lambda ev, a, pc=pc: pc.submit(ev.button, a.pc)
+        bridge.pc = pc
         bridge.dimmers = make_dimmer_control(s, disp)
         bridge.climates = make_climate_control(s, disp)
         if c.voice_enabled and tokens is not None and c.ha_url and not args.dry_run:
@@ -4349,7 +4406,8 @@ def run_main(argv: list[str]) -> int:
                 bridge.on_link_up = lambda c=c: set_mic_gain(c)
         reader = (HAStateReader(c, token or "")
                   if (tokens is not None and c.ha_url and not args.no_state) else None)
-        poller = StatePoller(s.current_cfg, reader, bridge.set_view,
+        poller = StatePoller(s.current_cfg, reader,
+                             lambda v, pc=pc, bridge=bridge: bridge.set_view(pc.overlay(v)),
                              on_notify=bridge.push_notify, tokens=tokens)
         poller.extra_entities = bridge.backlight.entities  # sun.sun for the night schedule
         if not args.no_state:
@@ -4366,7 +4424,7 @@ def run_main(argv: list[str]) -> int:
         def get_ha(poller: StatePoller = poller, polling: bool = polling) -> str:
             return poller.status() if polling else "off"
 
-        bridge.set_view(initial)
+        bridge.set_view(pc.overlay(initial))
         links.append((s, disp, bridge, poller, polling, guard, get_ha))
 
     status_path = resolve_status_file(cfg)
@@ -4379,6 +4437,8 @@ def run_main(argv: list[str]) -> int:
     threads = []
     for s, disp, bridge, poller, polling, guard, _ in links:
         disp.start()
+        if bridge.pc is not None:
+            bridge.pc.start()
         if polling:
             poller.start()
         guard.start()
@@ -4416,8 +4476,10 @@ def run_main(argv: list[str]) -> int:
             bridge.stop()
         for t in threads:
             t.join(3)
-        for s, disp, *_ in links:
+        for s, disp, bridge, *_ in links:
             disp.stop()
+            if bridge.pc is not None:
+                bridge.pc.stop()
         logev(logging.INFO, "bridge stopped")
     return 0
 

@@ -39,6 +39,8 @@ class DemoSession:
         self.seq = 0
         self._stop = threading.Event()
         self._poller: threading.Thread | None = None
+        # the Windows app's "PC keys" switch (settings.json pc_keys); bridge.toml's is in cfg
+        self.pc_keys: Callable[[], bool] = lambda: True
         self.update(doc, lang, host, icons)
 
     # -- config ------------------------------------------------------------------------------
@@ -113,7 +115,10 @@ class DemoSession:
                                 res.call, res.status)
         if res.outcome == "preview" and call:
             self.say(tr("ed_would_call", button=res.button, call=E.describe_call(call, tr)))
-        elif res.outcome in ("voice", "backlight") and call:
+        elif res.outcome == "pc" and call and not (self.pc_keys() and self.demo is not None
+                                                     and self.demo.cfg.pc_keys):
+            self.say(f"{res.button}: {tr('ed_would_pc_off')}")
+        elif res.outcome in ("voice", "backlight", "pc") and call:
             self.say(f"{res.button}: {E.describe_call(call, tr)}")
         elif res.outcome == "sent" and call:
             self.say(tr("ed_called", button=res.button, call=E.describe_call(call, tr),
