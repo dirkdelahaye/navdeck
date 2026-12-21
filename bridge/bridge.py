@@ -343,6 +343,13 @@ def sound_settings_from(raw: Any) -> dict[str, str]:
     return {k: (raw[k].strip() if isinstance(raw.get(k), str) else "") for k in SOUND_KEYS}
 
 
+def pc_keys_from(raw: Any) -> bool:
+    """The Windows app's ``pc_keys`` switch from its settings dict; default on. Anything but
+    ``false`` counts as on here: bridge.toml's own ``pc_keys`` is still checked as well."""
+    v = raw.get("pc_keys") if isinstance(raw, dict) else None
+    return v if isinstance(v, bool) else True
+
+
 def haptics_from(raw: Any) -> bool:
     """The Windows app's ``haptics`` (the deck vibrates on a press) from its settings dict;
     default on: missing or not a bool = True (docs/protocol.md)."""
@@ -502,6 +509,9 @@ class Config:
     voice_mic_gain: int = 48  # codec "TT Mic Gain" (0..64, the GO 5000's) set over adb; -1 = leave
     # device capabilities ([devices.<name>], docs/adding-a-device.md)
     dismiss_overlays: bool = False  # press back on the TomTom's nameless USB overlay (ForegroundGuard)
+    # type = "pc" keys may act on this PC ([bridge] pc_keys; the app's setting can only turn
+    # them off further, never on). A layout can't set this: [bridge] is host-only.
+    pc_keys: bool = True
     path: Path | None = None
     # deck + layout (layout mode, see docs/layouts.md); empty for a legacy actions.toml
     device: str = ""
@@ -791,6 +801,10 @@ def parse_config(raw: Mapping[str, Any], path: Path | None = None) -> Config:
     cfg.max_queue_age = _num(b, "max_queue_age", cfg.max_queue_age, where="bridge")
     cfg.default_cooldown = _num(b, "default_cooldown", 0.0, where="bridge")
     cfg.status_file = str(b.get("status_file", cfg.status_file))
+    pck = b.get("pc_keys", True)
+    if not isinstance(pck, bool):
+        raise ConfigError("bridge.pc_keys must be true or false")
+    cfg.pc_keys = pck
 
     cfg.ha_url = str(ha.get("url", "")).rstrip("/")
     if cfg.ha_url and urllib.parse.urlsplit(cfg.ha_url).scheme not in ("http", "https"):
@@ -4054,6 +4068,9 @@ class DeckSettingsWatcher:
             session = getattr(b, "session", None)
             if session is not None:
                 session.set_language_override(lang)
+            pc = getattr(b, "pc", None)
+            if pc is not None:
+                pc.set_app_on(pc_keys_from(raw))  # the owner's switch, live
             set_haptics = getattr(b, "set_haptics", None)
             if set_haptics is not None:
                 set_haptics(haptics_from(raw))  # before the push below, which carries it
@@ -4369,7 +4386,8 @@ def run_main(argv: list[str]) -> int:
                         reload_check=s.refresh, session=s)
         disp.backlight = bridge.backlight_command
         disp.camera = bridge.camera_key
-        pc = PC.PcControl(lambda s=s: pc_mute_buttons(s.current_cfg()), dry_run=args.dry_run)
+        pc = PC.PcControl(lambda s=s: pc_mute_buttons(s.current_cfg()), dry_run=args.dry_run,
+                          allowed=lambda s=s: s.current_cfg().pc_keys)
         pc.on_change = lambda pc=pc, bridge=bridge: bridge.change_view(pc.overlay)
         disp.pc = lambda ev, a, pc=pc: pc.submit(ev.button, a.pc)
         bridge.pc = pc

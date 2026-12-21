@@ -3,7 +3,9 @@ dispatcher route and the demo's preview. A fake backend stands in for the PC; on
 Windows-only test checks the real Core Audio calls answer (a bool, or "no device")."""
 from __future__ import annotations
 
+import json
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -153,6 +155,102 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(fake.calls, [("press", (0xB0,))])
 
 
+class SwitchTests(unittest.TestCase):
+    """The owner's off switch: bridge.toml [bridge] pc_keys and the app's settings.json
+    pc_keys. Either off: presses do nothing and the PC's audio isn't read."""
+
+    def make(self, allowed=True):
+        self.changes = 0
+
+        def changed():
+            self.changes += 1
+        self.allow = allowed
+        fake = FakePc()
+        fake.mute["mic"] = True
+        pc = PC.PcControl(lambda: {"mic": "mic"}, changed, backend=fake, poll=0.02,
+                          allowed=lambda: self.allow)
+        pc.start()
+        self.addCleanup(pc.stop)
+        return pc, fake
+
+    def test_bridge_toml_off(self):
+        class Counting(FakePc):
+            reads = 0
+
+            def get_mute(self, device):
+                Counting.reads += 1
+                return True
+        pc = PC.PcControl(lambda: {"mic": "mic"}, backend=Counting(), poll=0.02,
+                          allowed=lambda: False)
+        pc.start()
+        self.addCleanup(pc.stop)
+        with self.assertLogs("bridge", "INFO") as logs:
+            pc.submit("d", PC.parse({"action": "open", "open": "discord://"}, "k"))
+        self.assertIn("PC keys are off", logs.output[0])
+        time.sleep(0.1)
+        self.assertEqual(pc.backend.calls, [])
+        self.assertEqual(Counting.reads, 0)  # the audio isn't even looked at
+        self.assertEqual(pc.overlay({}), {("state", "mic"): False})
+
+    def test_app_switch_live(self):
+        pc, fake = self.make()
+        self.assertTrue(wait_for(lambda: pc.overlay({}) == {("state", "mic"): True}))
+        pc.set_app_on(False)
+        self.assertEqual(pc.overlay({}), {("state", "mic"): False})  # unlit at once
+        n = self.changes
+        self.assertTrue(wait_for(lambda: self.changes > n))  # and the deck is redrawn
+        pc.submit("m", PC.parse({"action": "mic_mute"}, "k"))
+        pc.submit("v", PC.parse({"action": "volume_up"}, "k"))
+        time.sleep(0.1)
+        self.assertEqual(fake.calls, [])
+        pc.set_app_on(True)
+        self.assertTrue(wait_for(lambda: pc.overlay({}) == {("state", "mic"): True}))
+        pc.submit("v", PC.parse({"action": "volume_up"}, "k"))
+        self.assertTrue(wait_for(lambda: fake.calls == [("press", (0xAF,))]))
+
+    def test_queued_press_dropped_when_switched_off(self):
+        pc, fake = self.make()
+        gate = threading.Event()
+        fake.open = lambda target: gate.wait(1) or fake.calls.append(("open", target))
+        pc.submit("a", PC.parse({"action": "open", "open": "x"}, "k"))  # worker busy here
+        pc.submit("b", PC.parse({"action": "next_track"}, "k"))         # waits in the queue
+        pc.set_app_on(False)
+        gate.set()
+        time.sleep(0.15)
+        self.assertNotIn(("press", (0xB0,)), fake.calls)
+
+    def test_config(self):
+        self.assertTrue(B.parse_config({}).pc_keys)
+        self.assertFalse(B.parse_config({"bridge": {"pc_keys": False}}).pc_keys)
+        with self.assertRaises(B.ConfigError):
+            B.parse_config({"bridge": {"pc_keys": "no"}})
+        self.assertTrue(B.pc_keys_from({}))
+        self.assertTrue(B.pc_keys_from({"pc_keys": "off"}))  # not a bool: the default
+        self.assertFalse(B.pc_keys_from({"pc_keys": False}))
+
+    def test_a_layout_cant_turn_it_on(self):
+        raw = {**RAW, "bridge": {"pc_keys": True}}
+        lay = L.parse_layout(raw, "pc")
+        self.assertNotIn("bridge", L.ha_tables(lay, "en"))  # host-only, never from a layout
+
+    def test_watcher_applies_the_app_setting(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        f = d / "settings.json"
+        f.write_text(json.dumps({"pc_keys": False}), encoding="utf-8")
+        cfg = B.parse_config({"buttons": RAW["buttons"]})
+        br = B.Bridge(cfg, B.Dispatcher(B.Mapper(cfg), None), use_adb=False)
+        br.pc = PC.PcControl(lambda: {}, backend=FakePc())
+        B.DeckSettingsWatcher(br, f, None).check()
+        self.assertFalse(br.pc.enabled)
+
+    def test_settings_file_key(self):
+        from navdeck_host import settings as S
+        self.assertTrue(S.Settings().pc_keys)
+        self.assertTrue(S.Settings(pc_keys="x").validated().pc_keys)
+        self.assertFalse(S.Settings(pc_keys=False).validated().pc_keys)
+
+
 RAW = {"layout": {"rows": 1, "cols": 4}, "buttons": {
     "discord": {"row": 0, "col": 0, "icon": "forum", "type": "pc", "action": "open",
                 "open": "discord://"},
@@ -212,6 +310,18 @@ class BridgeTests(unittest.TestCase):
         props = schema["properties"]["buttons"]["additionalProperties"]["properties"]
         self.assertIn("pc", props["type"]["enum"])
         self.assertEqual(props["action"]["enum"], list(PC.ACTIONS))
+
+
+sys.path.insert(0, str(HERE))
+from test_host import HostCase  # noqa: E402
+
+
+class HostSettingTests(HostCase):
+    def test_the_app_saves_the_switch_where_the_bridge_reads_it(self):
+        self.assertTrue(self.ok("GET", "settings")["pc_keys"])
+        self.ok("PUT", "settings", {"pc_keys": False})
+        self.assertIs(json.loads(self.paths.settings_file.read_text("utf-8"))["pc_keys"], False)
+        self.assertFalse(B.pc_keys_from(json.loads(self.paths.settings_file.read_text("utf-8"))))
 
 
 @unittest.skipUnless(sys.platform == "win32", "Core Audio is Windows only")

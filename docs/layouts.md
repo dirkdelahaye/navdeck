@@ -201,11 +201,18 @@ hold = { type = "pc", action = "volume_mute" }
   Windows doesn't let a program press keys in a window that runs as administrator.
 - **Which PC:** the one running NavDeck with this deck on its USB cable. To control another PC,
   plug the deck into that one (and install NavDeck there).
+- **Switching them off:** the PC's owner decides, not the layout. In the Windows app,
+  *Settings > General > PC keys* (on by default) turns every PC key off at once, live: a press
+  then does nothing (the bridge logs "PC key ignored"), mute keys go unlit, and the PC's audio
+  isn't read. Without the app, `pc_keys = false` under `[bridge]` in `bridge.toml` does the
+  same; the app's switch can't turn it back on. A layout has no say in either: `[bridge]` is
+  host-only, so a layout that asks for PC keys just gets dead keys on such a PC.
 - **Safety:** the deck only sends the key's id; what it does is in the layout file on the PC,
   so a deck can't make the PC run anything else. Only put layouts from people you trust on a
-  deck with PC keys.
+  deck with PC keys, or switch PC keys off.
 - `confirm`, `hold` and `cooldown` work as on any key (`hold` can be a `pc` action too). The
-  demo deck only says what a PC key would do, in both modes; `--dry-run` logs it.
+  demo deck only says what a PC key would do (or that PC keys are off), in both modes;
+  `--dry-run` logs it.
 - Keys, volume and mutes need Windows; `open` and `run` work on any PC. No deck app update is
   needed: a PC key is a plain key to the deck. The new icons (`forum`, `mic_off`,
   `volume_down`, `volume_off`, `headset_mic`, `play_pause`, `skip_next`, `skip_previous`,

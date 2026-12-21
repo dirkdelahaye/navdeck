@@ -2235,6 +2235,7 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
             if old is not None:
                 old.close()
             self.demo = DemoSession(doc, lang, host, set(self.icons()), **factories)
+            self.demo.pc_keys = lambda: self.settings.pc_keys
             return self.demo.state()
 
     def _need_demo(self) -> Any:

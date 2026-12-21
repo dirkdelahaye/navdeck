@@ -22,7 +22,9 @@ and the media keys. Nothing here talks to Home Assistant; docs/layouts.md "PC ke
 
 Paths may use ``%VARIABLES%`` and ``~``. The keys and the audio need Windows; ``open`` and
 ``run`` work anywhere. The deck only ever sends a key's id: what it does is in the layout on
-this PC, so a deck can't make the PC run anything the layout doesn't say.
+this PC, so a deck can't make the PC run anything the layout doesn't say. And the PC's owner
+can switch them all off, whatever the layout says: ``[bridge] pc_keys = false`` in bridge.toml,
+or the Windows app's *Settings > General > PC keys* (settings.json ``pc_keys``), applied live.
 
 Standard library only (``ctypes`` for Windows). The platform layer sits behind
 :class:`Backend`, so the tests drive :class:`PcControl` with a fake one.
@@ -348,16 +350,21 @@ class PcControl:
     def __init__(self, buttons: Callable[[], Mapping[str, str]],
                  on_change: Callable[[], None] | None = None,
                  backend: Backend | None = None, poll: float = POLL,
-                 dry_run: bool = False) -> None:
+                 dry_run: bool = False,
+                 allowed: Callable[[], bool] | None = None) -> None:
         self.buttons = buttons
         self.on_change = on_change
         self.backend = backend if backend is not None else default_backend()
         self.poll = poll
         self.dry_run = dry_run  # log what a key would do, do nothing
+        # Two switches, both must be on: bridge.toml's [bridge] pc_keys (``allowed``) and the
+        # Windows app's setting (``set_app_on``). Off: presses are dropped, nothing is read.
+        self.allowed = allowed or (lambda: True)
+        self.app_on = True
         self.muted: dict[str, bool | None] = {}  # device -> muted (None = can't tell)
         self.done = 0  # actions finished (tests)
         self._lock = threading.Lock()
-        self._q: queue.Queue[tuple[str, PcAction] | None] = queue.Queue()
+        self._q: queue.Queue[tuple[str, PcAction | None] | None] = queue.Queue()
         self._warned: set[str] = set()
         self.thread = threading.Thread(target=self._run, name="pc-keys", daemon=True)
 
@@ -369,13 +376,35 @@ class PcControl:
         if self.thread.is_alive():
             self.thread.join(timeout)
 
+    @property
+    def enabled(self) -> bool:
+        try:
+            return bool(self.allowed()) and self.app_on
+        except Exception:
+            return False  # can't tell: stay off
+
+    def set_app_on(self, on: bool) -> None:
+        """The Windows app's "PC keys" switch (settings.json ``pc_keys``), applied live."""
+        if on == self.app_on:
+            return
+        self.app_on = on
+        log.info("PC keys " + ("on" if on else "off") + " (app setting)")
+        self._q.put(("", None))  # wake the worker: re-read (or forget) the mute states
+
     def submit(self, button: str, action: PcAction) -> None:
+        if not self.enabled:  # checked again on the worker, right before doing it
+            self._refused(button, action)
+            return
         self._q.put((button, action))
+
+    def _refused(self, button: str, action: PcAction) -> None:
+        log.info("PC key ignored: PC keys are off on this PC",
+                 extra={"fields": {"button": button, "action": action.describe()}})
 
     def overlay(self, view: dict) -> dict:
         """``view`` plus ``("state", id)`` for every mute key (unlit when unknown)."""
         with self._lock:
-            muted = dict(self.muted)
+            muted = dict(self.muted) if self.enabled else {}  # off: every key unlit
         try:
             buttons = self.buttons()
         except Exception:
@@ -401,6 +430,12 @@ class PcControl:
             if item is None:
                 return
             button, action = item
+            if action is None:  # the switch moved: look again (or forget) and redraw
+                self._look()
+                continue
+            if not self.enabled:  # switched off while it waited
+                self._refused(button, action)
+                continue
             if self.dry_run:
                 log.info("dry-run: PC key would", extra={"fields": {
                     "button": button, "action": action.describe()}})
@@ -421,6 +456,8 @@ class PcControl:
             self._look()
 
     def _devices(self) -> set[str]:
+        if not self.enabled:
+            return set()  # off: the PC's audio isn't even looked at
         try:
             return set(self.buttons().values())
         except Exception:
@@ -445,6 +482,11 @@ class PcControl:
         """Read the mute states the layout shows; call on_change when one changed."""
         devices = self._devices()
         changed = False
+        if not devices:
+            with self._lock:
+                if self.muted:
+                    self.muted.clear()
+                    changed = True
         for dev in sorted(devices):
             try:
                 m: bool | None = self.backend.get_mute(dev)

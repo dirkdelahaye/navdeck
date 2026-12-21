@@ -231,6 +231,10 @@ TEXT: dict[str, dict[str, str]] = {
         "ed_would_backlight": "would set the deck's screen: {what} (on the deck only, not HA)",
         "ed_would_camera": "would open the camera window on the deck: {camera} (not HA)",
         "ed_would_pc": "would do on this PC: {what} (only from the deck, not in the demo)",
+        "ed_would_pc_off": "would do nothing: PC keys are off on this PC (Settings > General)",
+        "app_set_pc_keys": "PC keys",
+        "app_set_pc_keys_d": "Deck keys may start programs, press keys and change the volume "
+                             "on this PC. Off: those keys do nothing, whatever the layout says.",
         "ed_bl_toggle": "toggle off/on (off = {level})",
         "ed_bl_level": "brightness {level}",
         "ed_bl_wake": "wake",
@@ -975,6 +979,11 @@ TEXT: dict[str, dict[str, str]] = {
                               "niet HA)",
         "ed_would_camera": "zou het cameravenster op de deck openen: {camera} (niet HA)",
         "ed_would_pc": "zou op deze pc doen: {what} (alleen vanaf de deck, niet in de demo)",
+        "ed_would_pc_off": "zou niets doen: pc-toetsen staan uit op deze pc (Instellingen > Algemeen)",
+        "app_set_pc_keys": "Pc-toetsen",
+        "app_set_pc_keys_d": "Toetsen op de deck mogen programma's starten, toetsen indrukken en "
+                             "het volume regelen op deze pc. Uit: die toetsen doen niets, wat de "
+                             "layout ook zegt.",
         "ed_bl_toggle": "uit/aan wisselen (uit = {level})",
         "ed_bl_level": "helderheid {level}",
         "ed_bl_wake": "wekken",
