@@ -551,6 +551,7 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
                 if self.settings.notify != "off":
                     self.events.push("toast", title=title, body=body, action="show_deck",
                                      severity="amber")
+        self.self_setup_tick()  # before the update: that needs the deck's serial
         try:
             self.auto_update(st)
         except Exception:

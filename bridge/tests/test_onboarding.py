@@ -528,5 +528,120 @@ class AddDeckTests(OnboardingHostCase):
         self.assertNotIn("restart", self.sup.calls)
 
 
+TT = "169.254.255.1:5555"
+TT_ONLY = f"List of devices attached\n{TT} device model:TomTom_GO_5000\n"
+TT_DEVICE = {"manufacturer": "TomTom", "model": "TomTom GO 5000", "sdk": 15}
+
+
+class SelfSetupTests(OnboardingHostCase):
+    """A deck that linked without *Add a deck* gets its serial and settings by itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_seeded()
+        text = self.fx.path.read_text(encoding="utf-8")  # the fixture's bridge has adb off
+        self.fx.path.write_text(text.replace("adb_forward = false", "adb_forward = true"),
+                                encoding="utf-8")
+
+    def said_hello(self, device):
+        self.fx.store.update(lambda d: d.setdefault("decks", {}).update(
+            {"deck": {"caps": {"device": device}}}))
+
+    def test_linked_sat_nav_gets_serial_and_settings(self):
+        self.said_hello(TT_DEVICE)
+        self.write_status(devices={"deck": {"link": True}})
+        self.host.adb_runner = fake_adb(TT_ONLY)
+        before = self.fx.path.read_text(encoding="utf-8")
+        self.assertTrue(self.host.self_setup())
+        self.assertEqual(self.local()["devices"]["deck"],
+                         {"serial": TT, "dismiss_overlays": True, "mic_gain": 48})
+        self.assertEqual(self.fx.path.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.sup.calls.count("restart"), 1)
+        dev = B.load_host(self.fx.path).devices["deck"]
+        self.assertEqual((dev.serial, dev.dismiss_overlays), (TT, True))
+        self.assertFalse(self.host.self_setup())  # complete: no second restart
+        self.assertEqual(self.sup.calls.count("restart"), 1)
+
+    def test_sat_nav_that_adb_lost_is_found_again(self):
+        """After an adb restart the serial-less deck is away: connect it and keep its serial."""
+        self.said_hello(TT_DEVICE)
+        self.write_status(devices={"deck": {"link": False}})
+        listed = ["List of devices attached\n"]
+
+        def adb(cmd, **kw):
+            if cmd[1] == "connect":
+                listed[0] = TT_ONLY
+                return SimpleNamespace(returncode=0, stdout=f"connected to {TT}", stderr="")
+            return fake_adb(listed[0])(cmd, **kw)
+        self.host.adb_runner = adb
+        ipconfig = ("Ethernet adapter Ethernet 2:\n\n   Description : Remote NDIS Compatible "
+                    "Device\n   IPv4 Address : 169.254.255.2(Preferred)\n")
+        self.host._rndis = D.RndisDiscovery(
+            net_runner=lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=ipconfig),
+            clock=lambda: 100.0, tcp_probe=lambda serial: True)
+        self.assertTrue(self.host.self_setup())
+        self.assertEqual(self.local()["devices"]["deck"]["serial"], TT)
+
+    def test_a_deck_with_a_serial_gets_the_missing_settings_only(self):
+        self.said_hello(TT_DEVICE)
+        text = self.fx.path.read_text(encoding="utf-8")
+        self.fx.path.write_text(text + f'serial = "{TT}"\ndismiss_overlays = false\n',
+                                encoding="utf-8")
+        self.host._deck_tables_cache = None
+        self.assertTrue(self.host.self_setup())
+        self.assertEqual(self.local()["devices"]["deck"], {"mic_gain": 48})  # false is a choice
+        self.assertFalse(self.host.self_setup())
+
+    def test_voice_mic_gain_wins(self):
+        self.said_hello(TT_DEVICE)
+        text = self.fx.path.read_text(encoding="utf-8")
+        self.fx.path.write_text(text + f'serial = "{TT}"\n[voice]\nmic_gain = 20\n',
+                                encoding="utf-8")
+        self.host._deck_tables_cache = None
+        self.assertTrue(self.host.self_setup())
+        self.assertEqual(self.local()["devices"]["deck"], {"dismiss_overlays": True})
+
+    def test_left_alone(self):
+        phone = "List of devices attached\nPX device usb:1\n"
+        for what, device, link, listed in (
+                ("a phone next to the placeholder", None, False, phone),
+                ("a phone while the sat-nav is away", TT_DEVICE, False, phone),
+                ("linked, but two devices", None, True, phone + "HT0AB1234567 device usb:2\n")):
+            with self.subTest(what):
+                self.said_hello(device)
+                self.write_status(devices={"deck": {"link": link}})
+                self.host.adb_runner = fake_adb(listed)
+                self.host.self_setup()
+                self.assertNotIn("serial", self.local().get("devices", {}).get("deck", {}))
+
+    def test_stale_status_is_not_a_link(self):
+        self.write_status(devices={"deck": {"link": True}})
+        self.host.adb_runner = fake_adb("List of devices attached\nPX device usb:1\n")
+        self.now += 60
+        self.assertFalse(self.host.self_setup())
+        self.now -= 60
+        self.assertTrue(self.host.self_setup())
+        self.assertEqual(self.local()["devices"]["deck"], {"serial": "PX"})
+
+    def test_not_in_attach_mode_or_during_an_install(self):
+        from navdeck_host.core import Job
+        self.said_hello(TT_DEVICE)
+        self.write_status(devices={"deck": {"link": True}})
+        self.host.adb_runner = fake_adb(TT_ONLY)
+        self.host.jobs["j"] = Job("j", "install")
+        self.assertFalse(self.host.self_setup())
+        self.host.jobs["j"].state = "done"
+        self.host.mode = "attach"
+        self.assertFalse(self.host.self_setup())
+        self.assertEqual(self.local(), {})
+
+    def test_tick_is_throttled(self):
+        calls = []
+        self.host.self_setup = lambda: calls.append(1)
+        self.host.self_setup_tick(run=lambda fn: fn())
+        self.host.self_setup_tick(run=lambda fn: fn())
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,8 @@
 - ``GET adb/devices``, ``GET adb/diagnose``: what adb and Windows see (``devices``); a
   TomTom sat-nav on the USB network (RNDIS) is ``adb connect``-ed first (J9).
 - ``POST decks {name, serial, layout?, language?, label?}``: add a deck.
+- ``self_setup``: no endpoint; the status poll fills in what a deck that skipped *Add a
+  deck* misses (its serial, its device family's settings).
 
 Kept apart from ``core.py`` so the rest of the host stays readable; it uses ``Host``'s
 config helpers (``deck_tables``, ``_config_text``, ``_config_changed``, …).
@@ -35,6 +37,8 @@ WINGET_ID = "Google.PlatformTools"
 FIRST_PORT = 7070
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 PROBE_CACHE_S = 30.0
+LOCAL_HEADER = "# This machine only (git-ignored): additions to bridge.toml.\n"
+SELF_SETUP_EVERY = 10.0  # seconds between two looks for a deck's missing settings
 
 
 class OnboardingMixin:
@@ -318,7 +322,7 @@ class OnboardingMixin:
 
         local = self.local_config_path()
         local_text = local.read_text(encoding="utf-8") if local.is_file() else \
-            "# This machine only (git-ignored): additions to bridge.toml.\n"
+            LOCAL_HEADER
         main = text
         old_layout = None
         if replaced:
@@ -364,9 +368,11 @@ class OnboardingMixin:
         from .core import ApiError, atomic_write
         local = self.local_config_path()
         text = local.read_text(encoding="utf-8") if local.is_file() else \
-            "# This machine only (git-ignored): additions to bridge.toml.\n"
+            LOCAL_HEADER
+        info = {**self._known_device(name), "serial": serial}
         try:
-            new = tomlpatch.patch(text, f"devices.{name}", {"serial": serial})
+            new = tomlpatch.patch(text, f"devices.{name}",
+                                  {"serial": serial, **self._missing_keys(name, info)})
         except tomlpatch.PatchError as e:
             raise ApiError(422, "patch_failed", str(e)) from None
         atomic_write(local, new)
@@ -379,6 +385,124 @@ class OnboardingMixin:
                     "layout": tbl.get("layout"), "replaced": None, "adopted": True,
                     "profile": None, "root": None, "android": None})
         return out
+
+    # -- a deck that skipped "Add a deck" --------------------------------------------------------
+    def _known_device(self, name: str) -> dict[str, Any]:
+        """Manufacturer and model as the deck itself said in its last hello (decks.json), so
+        a deck is recognised without adb and while it's away."""
+        dev = self._deck_caps(name).get("device")
+        return dict(dev) if isinstance(dev, dict) else {}
+
+    def _missing_keys(self, name: str, info: Mapping[str, Any]) -> dict[str, Any]:
+        """The device profile's keys that the deck's table doesn't have. A key that is there
+        stays as it is, whatever its value (``dismiss_overlays = false`` is a choice), and a
+        ``[voice] mic_gain`` for every deck wins over the profile's."""
+        prof = dev_mod.profile_for(info)
+        if not prof:
+            return {}
+        have = self.deck_tables().get(name, {})
+        keys = {k: v for k, v in prof["keys"].items() if k not in have}
+        if "mic_gain" in keys:
+            try:
+                voice = tomllib.loads(self._config_text()).get("voice")
+            except tomllib.TOMLDecodeError:
+                voice = None
+            if isinstance(voice, dict) and voice.get("mic_gain", -1) != -1:
+                del keys["mic_gain"]
+        return keys
+
+    def _self_setup_serial(self, name: str) -> str | None:
+        """The serial of a deck that has none, or ``None`` when it isn't certain which device
+        it is: a linked deck is the only device adb has (the bridge reached it with plain
+        ``adb``); one that isn't linked must have said before that it is a TomTom sat-nav,
+        whose serial is always the same. A placeholder that never linked is left for *Add a
+        deck*: a phone on the USB port isn't a deck."""
+        adb = self.find_adb()
+        if not adb:
+            return None
+        runner = self._adb_runner()
+        try:  # a status file left by a bridge that died says nothing about now
+            fresh = self.clock() - float((self.read_status() or {}).get("ts", 0)) \
+                <= self.settings.stale_after
+        except (TypeError, ValueError):
+            fresh = False
+        linked = fresh and self._deck_linked(name)
+        known = self._known_device(name)
+        sat_nav = bool(known) and dev_mod.is_nav4(known)
+        if not linked and not sat_nav:
+            return None
+        found = dev_mod.adb_devices(adb, runner)
+        discover = self._rndis_discovery()
+        if not linked and discover is not None and discover(adb, found, runner):
+            found = dev_mod.adb_devices(adb, runner)
+        ready = [d["serial"] for d in found if d["state"] == "device"]
+        if sat_nav and dev_mod.RNDIS_SERIAL in ready:
+            return dev_mod.RNDIS_SERIAL
+        return ready[0] if linked and len(ready) == 1 else None
+
+    def self_setup(self) -> bool:
+        """Complete the config of a deck that never went through *Add a deck*. A fresh config's
+        ``deck`` links by itself when adb happens to know the device, and then missed its
+        serial (without it a TomTom sat-nav is gone after the next adb restart, and its app
+        can't be updated) and its family's settings (``dismiss_overlays``: TomTom's "connected
+        to your computer" screen stayed up). Both go in bridge.local.toml: this PC only.
+        ``True`` when it changed something; the bridge is then restarted."""
+        from .core import atomic_write
+        if self.mode != "own" or any(j.state == "running" for j in list(self.jobs.values())):
+            return False  # someone else's bridge, or an install that waits for the deck
+        tables = self.deck_tables(cached=True)
+        enabled = [n for n, d in tables.items() if d.get("enabled") is not False]
+        try:
+            raw = tomllib.loads(self._config_text())
+        except tomllib.TOMLDecodeError:
+            return False
+        if "devices" not in raw:
+            return False  # a legacy actions.toml
+        if len(enabled) == 1 and self._unbound(tables) \
+                and (raw.get("bridge") or {}).get("adb_forward", True) is not False:
+            serial = self._self_setup_serial(enabled[0])
+            if serial and all(str(d.get("serial", "")) != serial for d in tables.values()):
+                self._adopt(enabled[0], serial, None)
+                return True
+        patches = {}
+        for n in enabled:
+            info = {**self._known_device(n), "serial": tables[n].get("serial")}
+            keys = self._missing_keys(n, info)
+            if keys:
+                patches[n] = keys
+        if not patches:
+            return False
+        local = self.local_config_path()
+        text = local.read_text(encoding="utf-8") if local.is_file() else LOCAL_HEADER
+        for n, keys in patches.items():
+            text = tomlpatch.patch(text, f"devices.{n}", keys)
+        atomic_write(local, text)
+        for n, keys in patches.items():
+            log.info("deck %s: settings for its model added (%s)", n, ", ".join(keys))
+        self._config_changed("profile", ", ".join(patches))
+        return True
+
+    def self_setup_tick(self, *, run: Callable[[Callable[[], None]], None] | None = None
+                        ) -> None:
+        """The status poll's call: at most every ``SELF_SETUP_EVERY`` s and on its own thread,
+        as adb can take seconds."""
+        now = self.monotonic()
+        if self.shutting_down or getattr(self, "_self_setup_busy", False) \
+                or now < getattr(self, "_self_setup_next", 0.0):
+            return
+        self._self_setup_next = now + SELF_SETUP_EVERY
+        self._self_setup_busy = True
+
+        def work() -> None:
+            try:
+                self.self_setup()
+            except Exception:  # noqa: BLE001 - tried again later; the deck works as it did
+                log.exception("completing the deck's settings failed")
+            finally:
+                self._self_setup_busy = False
+
+        (run or (lambda fn: threading.Thread(target=fn, name="self-setup", daemon=True).start()))(
+            work)
 
     def _deployed(self, name: str) -> bool:
         try:
