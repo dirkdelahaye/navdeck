@@ -6,16 +6,22 @@
 - ``layouts/edit`` ops ``set_camera`` / ``remove_camera`` (core.Host.layout_edit).
 - ``POST camera/test``: show a camera on the deck now, as the page has it (saved or not).
 - ``GET`` / ``POST camera/libs``: the camera libraries (camdeps.py): their state and size,
-  and the download, only with the user's yes, as a job with progress.
+  and the download as a job with progress. It starts by itself once a deck's layout has a
+  camera of this Home Assistant (``camera_libs_auto``, from the status poll).
 """
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
 from typing import Any, Callable, Mapping
 
 from i18n import tr
 
+log = logging.getLogger("navdeck.host")
+
+AUTO_LIBS_EVERY = 15.0  # seconds between two looks for a deck that needs camera support
+AUTO_LIBS_RETRY = (60.0, 300.0, 1800.0, 3600.0)  # after the 1st, 2nd, ... failed download
 LICENCE_URL = "https://github.com/aiortc/aiortc/blob/main/LICENSE"
 
 
@@ -29,6 +35,9 @@ def setup_error(e: Exception) -> str:
 class CameraMixin:
     _camlibs_job: str | None = None
     _camlibs_error: str = ""
+    _camlibs_busy: bool = False   # camera_libs_tick's check or download is running
+    _camlibs_next: float = 0.0
+    _camlibs_fails: int = 0
 
     # -- Home Assistant ----------------------------------------------------------------------
     def ha_cameras(self) -> dict[str, Any]:
@@ -96,7 +105,7 @@ class CameraMixin:
                              run: Callable[[Callable[[], None]], None] | None = None
                              ) -> dict[str, Any]:
         """Fetch the camera libraries (camdeps.fetch) as a job with ``progress``, only with
-        ``confirm: true`` (the app has said what and how big, and the user agreed)."""
+        ``confirm: true`` (the page's button, or ``camera_libs_auto``)."""
         import camdeps
         from .core import ApiError, Job, JOBS_KEPT
         if body.get("confirm") is not True:
@@ -138,6 +147,76 @@ class CameraMixin:
         (run or (lambda fn: threading.Thread(target=fn, name="camera-libs",
                                              daemon=True).start()))(work)
         return self.job(job.id)  # type: ignore[attr-defined]
+
+    def _deck_cameras(self) -> set[str]:
+        """The camera entities in the layouts of the enabled decks, keys and pop-ups alike."""
+        import bridge as B
+        import layouts as L
+        host = self.load_host()  # type: ignore[attr-defined]
+        store, lib = B.DeckStore(host.decks_file), L.library(host.layouts_dir)
+        out: set[str] = set()
+        for name, dev in host.devices.items():
+            path = lib.get(str(store.deck(name).get("layout") or dev.layout))
+            if path is None:
+                continue
+            try:
+                lay = L.load_layout(path)
+            except (L.LayoutError, OSError):
+                continue  # one broken layout doesn't stop the others
+            rows = [*lay.group("camera").values(), *(
+                b for b in lay.group("buttons").values() if b.get("type") == "camera")]
+            out.update(str(r["entity"]) for r in rows if r.get("entity"))
+        return out
+
+    def camera_libs_auto(self, *, fetch: Callable[..., Any] | None = None) -> bool:
+        """Download camera support when a deck needs it, so nobody has to find the button.
+        Only for a camera that Home Assistant has: the example layout's sample camera costs
+        nobody 34 MB. The bridge uses the libraries from the next camera on, without a restart.
+        Returns when the download is done; ``True`` when there was one."""
+        import camdeps
+        if self.mode != "own" or camdeps.state() != "missing":  # type: ignore[attr-defined]
+            return False  # a bridge run by hand fetches them itself
+        cams = self._deck_cameras()
+        if not cams or not cams & (self._ha_entity_ids() or set()):  # type: ignore[attr-defined]
+            return False
+        cur = self.jobs.get(self._camlibs_job or "")  # type: ignore[attr-defined]
+        if cur is not None and cur.state == "running":
+            return False  # the page's button was first
+        log.info("camera support is needed on a deck: downloading it (%d MB)",
+                 round(camdeps.total_bytes() / 1_000_000))
+        self.camera_libs_download({"confirm": True}, fetch=fetch, run=lambda fn: fn())
+        return True
+
+    def camera_libs_tick(self, *, fetch: Callable[..., Any] | None = None,
+                         run: Callable[[Callable[[], None]], None] | None = None) -> None:
+        """The status poll's call: every ``AUTO_LIBS_EVERY`` s, on its own thread, and further
+        and further apart while the download fails."""
+        now = self.monotonic()  # type: ignore[attr-defined]
+        if self._camlibs_busy or now < self._camlibs_next:
+            return
+        self._camlibs_next = now + AUTO_LIBS_EVERY
+        self._camlibs_busy = True
+
+        def work() -> None:
+            try:
+                if not self.camera_libs_auto(fetch=fetch):
+                    return
+                if self._camlibs_error:
+                    wait = AUTO_LIBS_RETRY[min(self._camlibs_fails, len(AUTO_LIBS_RETRY) - 1)]
+                    self._camlibs_fails += 1
+                    self._camlibs_next = self.monotonic() + wait  # type: ignore[attr-defined]
+                    log.warning("camera support download failed (%s); next try in %d s",
+                                self._camlibs_error, wait)
+                else:
+                    self._camlibs_fails = 0
+                    log.info("camera support is ready")
+            except Exception:  # noqa: BLE001 - the deck works without it; tried again later
+                log.exception("camera support check failed")
+            finally:
+                self._camlibs_busy = False
+
+        (run or (lambda fn: threading.Thread(target=fn, name="camera-libs-auto",
+                                             daemon=True).start()))(work)
 
 
 def _free(doc: Any) -> list[int] | None:

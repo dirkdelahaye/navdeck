@@ -206,6 +206,11 @@ network link (RNDIS), so adb doesn't list it until `adb connect 169.254.255.1:55
 listing (`RndisDiscovery`) does that when Windows has a "Remote NDIS" adapter up with a
 169.254.255.x address and adb doesn't list the sat-nav yet.
 
+**A deck that skipped *Add a deck*** (a fresh config's `deck` links by itself when adb already
+knows the device) is completed by the host: `self_setup` in `navdeck_host/onboarding.py`, from
+the status poll. It writes the serial once it's certain which device it is, and the profile keys
+the table doesn't have, to `bridge.local.toml`. A key that is there is never changed.
+
 Still decided by hand: whether a deck goes in the shared `bridge.toml` at all (the app writes
 the table there and only the serial in `bridge.local.toml`, as before), and `mic_gain` /
 `dismiss_overlays` for a model without a profile (advanced settings with the defaults above).

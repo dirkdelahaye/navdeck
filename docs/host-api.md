@@ -187,6 +187,10 @@ The *Cameras* tab of Layouts (`bridge/camera_setup.py`, `navdeck_host/cameras.py
 | `GET camera/libs` | `{state: ready/missing/unsupported/downloading, bytes, mb, job, error, licence_url}` (`camdeps.state`, the pinned wheels' total size). |
 | `POST camera/libs {confirm: true}` → job | Downloads camera support (`camdeps.fetch`) into `pylibs`, only with `confirm: true` (428 `confirm` otherwise: the app has said what, how big and under which licences). The job has `progress {done, total}` in bytes; `failed` with the reason in `lines` (and in `GET camera/libs` `error`) until a retry works. 409 `unsupported` on a Python the pins don't fit. |
 
+The host also starts that download by itself (`camera_libs_auto`, from the status poll) once an
+enabled deck's layout has a camera, key or pop-up, that Home Assistant knows. A failed one is
+tried again after 1, 5 and 30 minutes, then every hour. `GET camera/libs` shows it like any other.
+
 The host starts its bridge with `NAVDECK_CAMERA_LIBS_ASK=1`: that bridge never downloads by
 itself (`camdeps.ensure` raises "not downloaded yet") and picks the libraries up once the app
 has fetched them, without a restart.

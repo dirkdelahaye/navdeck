@@ -251,8 +251,8 @@ Each stage lists what the user does, what NavDeck does **today**, and the **targ
 - **Today:**
   - The camera overlay is configured in the layout file, or on the **Cameras** tab of Layouts
     (J13, done 2026-12-01).
-  - Its libraries download only after the user agrees, with a progress bar (J23, done
-    2026-12-01).
+  - Its libraries download by themselves once a deck's layout has a camera, with a progress bar
+    on the Cameras tab (J23; until 2026-12-23 only after the user agreed).
   - Voice works through HA Assist.
   - There's a "Test camera" menu.
 - **Done (J13, J23, 2026-12-01):** *Layouts › Cameras* lists the layout's cameras. *Add a camera*
@@ -261,8 +261,8 @@ Each stage lists what the user does, what NavDeck does **today**, and the **targ
   (15 s), sound (on), size (Large) and a key on the deck. *Show on the deck now* tests it as set
   there. Quiet hours, cropping and the like stay in the text tab. When live video needs camera
   support, the tab says what it is (about 34 MB, from PyPI, kept on this PC), names the
-  licences (BSD; FFmpeg inside PyAV is GPL), downloads it with a progress bar on the user's yes,
-  and offers Try again when it fails. See docs/layouts.md "The Cameras tab".
+  licences (BSD; FFmpeg inside PyAV is GPL), shows the download's progress (it starts by itself
+  once the camera is on a deck, or with a button), and offers Try again when it fails. See docs/layouts.md "The Cameras tab".
 - **Target:**
   - **A camera setup page (J13):** pick a camera and a trigger sensor from lists, test it, and
     set duration, sound and quiet hours. Done in the app, not in TOML.
@@ -366,7 +366,7 @@ Each stage lists what the user does, what NavDeck does **today**, and the **targ
 | J12 | **Done (2026-12-01).** A simple key editor: pick a cell, pick a thing from HA (search, by area; config/diagnostic/update entities only under "Show all"), NavDeck suggests the key type (`bridge/key_types.py`, shared with J11) and the alternatives as cards with a preview; only the label is typed, the rest is in the text tab; saved at once with Undo/Redo. Replaces the old form of fields | 7 | P2 | M | — |
 | J29 | **Done (2026-12-01).** The layout file as text: a text tab with Validate and Use (line-precise problems, "did you mean" for entity ids); *Show in Explorer*; a reload when the file changes on disk; a JSON Schema for the layout format | 7 | P1 | M | — |
 | J13 | **Done (2026-12-01).** Camera setup on the *Cameras* tab of Layouts: pick a camera from HA, the trigger NavDeck suggests from the same device or area (or "only a key opens it"), test it on the deck, clip length, sound, size and a key; saved at once with Undo; the rest in the text tab (`bridge/camera_setup.py`, host `ha/cameras`, `layouts/cameras`, `set_camera`, `camera/test`). Quiet hours stay a text-tab edit | 8 | P2 | M | — |
-| J23 | **Done (2026-12-01).** Camera support downloads only with the user's yes, on the Cameras tab: what and how big (~34 MB), a licence line, a progress bar, a clear error with Try again (host `camera/libs`; the app's bridge never fetches by itself: `NAVDECK_CAMERA_LIBS_ASK`) | 8 | P2 | S | — |
+| J23 | **Done (2026-12-01).** Camera support downloads by itself once a deck's layout has a camera of the user's Home Assistant (until 2026-12-23: only with the user's yes). The Cameras tab says what and how big (~34 MB), a licence line, a progress bar, a clear error with Try again (host `camera/libs`; the app's bridge never fetches by itself: `NAVDECK_CAMERA_LIBS_ASK`) | 8 | P2 | S | — |
 | J14 | English default; follow the Windows display language. **Done 2026-12-01**: app, host, deck and installer follow Windows (Dutch when Windows is Dutch, else English) until a language is picked in Settings ("Same as Windows" is the default choice); a `[devices.*]`/`[bridge] language` still wins over Windows; the deck falls back to its own locale, then English | 3 | P1 | S | — |
 | J28 | Drop the **Wake screen** button. It can't work when it matters: in standby the device turns USB off, so the button can't reach it. A dimmed deck wakes on a touch anyway. While a deck is linked, the deck card shows the screen level only. When a deck drops off right after it was linked and on battery, the card says "Asleep: press its power button" instead of "Not connected". **Done 2026-12-01**: no Wake screen in the fly-out, tray menu or deck card (the host API keeps `deck/wake`); the host flags `asleep` (link dropped, last power report on battery, under 10 min old) and the card, deck list and fly-out say it | 9 | P2 | S | — |
 | J27 | Plain-language pass over the app, tray and notifications: no bridge, adb, APK, deck app, config, port or WSL outside *Settings › Advanced* (about 70 strings mention "bridge" today, plus adb, deck app and config). "Restart bridge" becomes "Reconnect"; developer settings move to a hidden Developer section. **Done 2026-12-01**: every EN/NL string, the tray, toasts, host errors and the deck's own texts; *Settings › Advanced* shows Reconnect, the activity log and About, with the bridge config, arguments, adb and the bridge log in a collapsed *Developer options*. `tests/test_i18n.py` `PlainLanguageTests` fails on jargon outside that allow-list | all | P1 | M | — |

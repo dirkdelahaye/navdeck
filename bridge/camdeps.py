@@ -17,10 +17,11 @@ Home Assistant over WebRTC (aiortc) and decodes it (PyAV). Neither ships with Na
 
 ``python bridge.py camera-libs`` fetches them by hand (and says where they went).
 
-In the Windows app the download is the user's choice (J23): the host starts its bridge with
-``NAVDECK_CAMERA_LIBS_ASK=1``, so the bridge never fetches by itself; the Cameras tab
-explains what it is and how big, asks, and fetches with a progress bar (host
-``POST camera/libs``, ``fetch(progress=...)``). A bridge run by hand still fetches on first use.
+In the Windows app the host fetches them (J23), once a deck's layout has a camera that Home
+Assistant knows (``navdeck_host/cameras.py`` ``camera_libs_auto``) or when the user clicks
+Download on the Cameras tab, which explains what it is and shows the progress. The host starts
+its bridge with ``NAVDECK_CAMERA_LIBS_ASK=1``, so the two never fetch at once. A bridge run by
+hand still fetches on first use.
 """
 from __future__ import annotations
 
@@ -99,7 +100,7 @@ SIZES: dict[str, int] = {
     "typing_extensions-4.16.0-py3-none-any.whl": 45571,
 }
 MODULES = ("av", "aiortc")
-ASK_ENV = "NAVDECK_CAMERA_LIBS_ASK"  # set: never fetch without the user's yes (the app asks)
+ASK_ENV = "NAVDECK_CAMERA_LIBS_ASK"  # set: the app's host fetches, never this process
 DOWNLOAD_TIMEOUT = 60.0
 
 _lock = threading.Lock()
@@ -129,7 +130,7 @@ def total_bytes(wheels=WHEELS) -> int:
 
 
 def download_allowed() -> bool:
-    """False when the Windows app asks the user first (``NAVDECK_CAMERA_LIBS_ASK``)."""
+    """False when the Windows app's host does it (``NAVDECK_CAMERA_LIBS_ASK``)."""
     return os.environ.get(ASK_ENV, "").strip().lower() not in ("1", "true", "yes")
 
 
@@ -236,7 +237,7 @@ def fetch(dest: Path, *, opener=urllib.request.urlopen, wheels=WHEELS,
 
 def ensure(download: bool | None = None) -> None:
     """Make ``av`` and ``aiortc`` importable, fetching them if allowed (``None``: unless the
-    app asks the user first, ``download_allowed``). Raises ``CameraLibsError`` with what to
+    app's host does that, ``download_allowed``). Raises ``CameraLibsError`` with what to
     do when that can't work here."""
     if download is None:
         download = download_allowed()

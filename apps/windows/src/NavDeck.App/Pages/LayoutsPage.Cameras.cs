@@ -14,8 +14,9 @@ namespace NavDeck.App.Pages;
 /// is saved at once and Undo steps back. The host does the work: <c>layouts/cameras</c>,
 /// <c>ha/cameras</c>, the <c>set_camera</c>/<c>remove_camera</c> edits (camera_setup.py) and
 /// <c>camera/test</c>.
-/// J23: live video needs camera support (aiortc, PyAV) that NavDeck downloads only with the
-/// user's yes: the card says what and how big, shows the progress, and offers a retry.
+/// J23: live video needs camera support (aiortc, PyAV) that the host downloads by itself once
+/// a deck's layout has a camera: the card says what and how big, shows the progress, and has a
+/// button to download it sooner or retry.
 /// </summary>
 public sealed partial class LayoutsPage
 {

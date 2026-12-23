@@ -122,10 +122,12 @@ plus their dependencies, 13 wheels, ~33 MB download, ~85 MB unpacked.
 libx264/libx265, i.e. under the **GPL**. Shipping it inside the Apache-2.0 installer would
 oblige us to ship (or offer) the matching FFmpeg/x264/x265 source with every installer. So
 the installer stays as it is, and NavDeck downloads the wheels straight from PyPI
-(files.pythonhosted.org), exactly as pip would. **In the Windows app only with the user's yes**
-(J23): *Layouts › Cameras* says what it is and how big, names the licences, and downloads with a
-progress bar and a retry; the app's bridge never fetches by itself (the host starts it with
-`NAVDECK_CAMERA_LIBS_ASK=1`). A bridge run by hand still fetches the first time a layout has a
+(files.pythonhosted.org), exactly as pip would. **In the Windows app by itself, once a deck
+needs it** (J23): when an enabled deck's layout has a camera that your Home Assistant knows, the
+host downloads it in the background (about 34 MB, once), and tries again later when that fails. A
+PC without cameras on its decks never downloads it. *Layouts › Cameras* says what it is, names
+the licences, shows the progress and has a button to download it sooner. The host does this, not
+its bridge (which it starts with `NAVDECK_CAMERA_LIBS_ASK=1`). A bridge run by hand still fetches the first time a layout has a
 `[camera.*]` table:
 
 - the wheel list, URLs and SHA-256 are pinned in `bridge/camdeps.py` (the same pins as
