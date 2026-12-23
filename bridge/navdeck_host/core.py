@@ -556,6 +556,8 @@ class Host(OnboardingMixin, CameraMixin, SetupMixin):
             self.auto_update(st)
         except Exception:
             log.exception("deck update check failed")
+        if not self.shutting_down:
+            self.camera_libs_tick()
 
     def run_poller(self) -> None:
         while not self._stop.is_set():

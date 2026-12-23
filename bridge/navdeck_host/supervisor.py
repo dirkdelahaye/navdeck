@@ -247,8 +247,8 @@ class Supervisor:
             out.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting bridge ---\n"
                       .encode("utf-8"))
             out.flush()
-            # NAVDECK_CAMERA_LIBS_ASK: the camera libraries download only with the user's yes
-            # in the app (camdeps.py, J23), never silently from the bridge
+            # NAVDECK_CAMERA_LIBS_ASK: this host downloads the camera libraries, with progress
+            # on the Cameras tab (cameras.py camera_libs_auto), never the bridge itself
             env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
                        NAVDECK_CAMERA_LIBS_ASK="1")
             tree = self.tree_factory()

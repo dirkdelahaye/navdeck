@@ -349,6 +349,59 @@ class CameraHostTests(HostCase):
             s, err = self.req("POST", "camera/libs", {"confirm": True})
             self.assertEqual((s, err["error"]["code"]), (409, "unsupported"))
 
+    # -- the download starts by itself ---------------------------------------------------------
+    def camera_key(self, entity="camera.garage"):
+        with open(self.lay_dir / "alpha.toml", "a", encoding="utf-8") as f:
+            f.write(f'\n[buttons.cam_auto]\nrow = {self.free[0]}\ncol = {self.free[1]}\n'
+                    f'label = "Cam"\ntype = "camera"\nentity = "{entity}"\n')
+
+    def auto(self, state="missing", has=("camera.garage",), fetch=None):
+        """One status poll tick, run inline. Returns the fetches it did."""
+        calls = []
+
+        def ok(dest, progress):
+            calls.append(dest)
+        self.host._ha_entity_ids = lambda: None if has is None else set(has)
+        with mock.patch.object(camdeps, "state", return_value=state):
+            self.host.camera_libs_tick(fetch=fetch or ok, run=lambda fn: fn())
+        return calls
+
+    def test_libs_download_by_themselves_for_a_camera_on_a_deck(self):
+        self.free = self.ok("POST", "layouts/cameras", {
+            "id": "alpha", "raw": self.ok("GET", "layouts/alpha")["raw"]})["free_cell"]
+        self.assertEqual(self.auto(), [])  # no camera on the deck
+        self.camera_key()
+        self.assertEqual(self.auto(), [])  # throttled
+        for kw in ({"has": ()}, {"has": None}, {"state": "ready"}, {"state": "unsupported"}):
+            with self.subTest(kw):  # a sample camera, HA away, nothing to do, not possible
+                self.mono += 60
+                self.assertEqual(self.auto(**kw), [])
+        self.host.mode = "attach"
+        self.mono += 60
+        self.assertEqual(self.auto(), [])
+        self.host.mode = "own"
+        self.mono += 60
+        self.assertEqual(len(self.auto()), 1)
+        self.assertIsNone(self.ok("GET", "camera/libs")["error"])
+
+    def test_a_failed_download_is_tried_again_later(self):
+        self.free = self.ok("POST", "layouts/cameras", {
+            "id": "alpha", "raw": self.ok("GET", "layouts/alpha")["raw"]})["free_cell"]
+        self.camera_key()
+
+        def failing(dest, progress):
+            raise OSError("network down")
+        self.auto(fetch=failing)
+        self.assertEqual(self.ok("GET", "camera/libs")["error"], "network down")
+        self.mono += 59
+        self.assertEqual(self.auto(), [])
+        self.mono += 2
+        self.auto(fetch=failing)
+        self.mono += 61
+        self.assertEqual(self.auto(), [])  # the second wait is longer
+        self.mono += 240
+        self.assertEqual(len(self.auto()), 1)
+
 
 class BridgeCameraTestRequest(unittest.TestCase):
     """bridge.py's camera_test request: the page's Test reaches CameraControl.trigger."""
